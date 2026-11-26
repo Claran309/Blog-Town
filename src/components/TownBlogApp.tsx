@@ -1,7 +1,7 @@
-import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ElementType } from 'react';
-import type { SceneAnchor, TownPostSummary } from './TownScene';
-import type { SearchEntry } from '../scene/brick-town/types';
+import type { SceneAnchor, TownPostSummary, TownSceneHandle } from './TownScene';
+import type { SearchEntry, TownCameraPose, TownSceneProps, TownTarget } from '../scene/brick-town/types';
 import type { ArticleSection } from '../lib/markdown';
 import TownLoading from './TownLoading';
 import SidebarImage from './SidebarImage';
@@ -13,9 +13,10 @@ import { useTownNavigation, type MainSurface, type TownNavigation } from './useT
 import { useNewPostIds } from './useNewPostIds';
 import { useTownExploration } from './useTownExploration';
 import { useColorMode } from './useColorMode';
-import type { TownSceneProps } from '../scene/brick-town/types';
+import AboutView from './AboutView';
+import { usePageViews } from './useViewCounts';
 import { friendLinks, siteConfig, type FriendLink } from '../config/site';
-import type { TownFeature, TownLayout } from '../data/town-layout';
+import type { TownLayout } from '../data/town-layout';
 import { createTownMapModel } from '../data/town-map';
 import { getSeasonForDate, SEASON_ORDER, SEASON_PROFILES, type Season } from '../data/town-seasons';
 import { diaryEntries, groupDiaryByMonth, sortedDiaryEntries, type DiaryEntry } from '../data/town-diary';
@@ -50,6 +51,7 @@ const TownScene = lazy(async () => {
 });
 
 type TownStageProps = TownSceneProps & {
+  sceneRef: React.RefObject<TownSceneHandle | null>;
   hoveredPost?: TownPostSummary;
   hoverAnchor?: SceneAnchor;
   hoveredFeature?: TownFeature;
@@ -60,30 +62,39 @@ type TownStageProps = TownSceneProps & {
   diaryAnchor?: SceneAnchor;
   diarySingle?: boolean;
   touchPost?: TownPostSummary;
+  touchPlaceId?: string;
   onCloseTouchPreview: () => void;
+  onSceneReady: () => void;
+  onSceneError: () => void;
 };
 
-function TownStage({ hoveredPost, hoverAnchor, hoveredFeature, featureAnchor, selectedFriend, friendAnchor, hoveredDiary, diaryAnchor, diarySingle, touchPost, onCloseTouchPreview, ...sceneProps }: TownStageProps) {
+function TownStage({ sceneRef, hoveredPost, hoverAnchor, touchPost, touchPlaceId, onCloseTouchPreview, onSceneReady, onSceneError, ...sceneProps }: TownStageProps) {
   const [settled, setSettled] = useState(false);
+  const settle = () => {
+    setSettled(true);
+    onSceneReady();
+    document.documentElement.dataset.siteReady = 'true';
+    void requestTownFonts();
+  };
   return <div className="town-stage-wrap">
     <Suspense fallback={null}>
       <TownScene
         {...sceneProps}
+        sceneRef={sceneRef}
         onLoadingStart={() => setSettled(false)}
-        onFirstFrame={() => { setSettled(true); void requestTownFonts(); }}
-        onInitializationError={() => { setSettled(true); void requestTownFonts(); }}
+        onFirstFrame={settle}
+        onInitializationError={() => { settle(); onSceneError(); }}
       />
     </Suspense>
-    {!settled && <TownLoading reducedMotion={sceneProps.reducedMotion} />}
+    <TownLoading ready={settled} reducedMotion={sceneProps.reducedMotion} />
     <TownTooltip post={hoveredPost} anchor={hoverAnchor} />
-    <FeatureTooltip feature={hoveredFeature} anchor={featureAnchor} />
-    <FriendTag friend={selectedFriend} anchor={friendAnchor} />
-    <DiaryTag entry={hoveredDiary} anchor={diaryAnchor} single={diarySingle} count={diaryEntries.length} />
-    {touchPost && <div className="town-touch-preview" role="region" aria-label="建筑文章预览">
+    {(touchPost || touchPlaceId) && <div className="town-touch-preview" role="region" aria-label="建筑简介预览">
       <button className="touch-preview-close" aria-label="关闭建筑预览" onClick={onCloseTouchPreview}>{icon('close')}</button>
+      {touchPost ? <>
       <div className="tooltip-meta"><span>{touchPost.category}</span><span>{touchPost.readingTime} min</span></div>
       <strong>{touchPost.title}</strong><p>{touchPost.description}</p>
-      <a className="touch-preview-read" href={`/posts/${encodeURIComponent(touchPost.id)}/`} onClick={(event) => handleInternalClick(event, () => { sceneProps.onTownExplored?.(); sceneProps.onSelectPost(touchPost.id); })}>阅读文章 {icon('arrow')}</a>
+      <a className="touch-preview-read" href={`/posts/${encodeURIComponent(touchPost.id)}/`} onClick={(event) => handleInternalClick(event, () => { sceneProps.onTownExplored?.(); sceneProps.onSelectTarget({ kind: 'post', id: touchPost.id }); })}>阅读文章 {icon('arrow')}</a>
+      </> : <PlaceSummary id={touchPlaceId!} layout={sceneProps.layout} />}
     </div>}
   </div>;
 }
@@ -140,32 +151,59 @@ const getScore = (post: TownPostSummary, query: string, searchText = '') => {
 };
 
 export default function TownBlogApp({ posts, layout, initialSurface = 'town', initialPostId, initialPostContent }: Props) {
+  useEffect(() => {
+    const shell = document.querySelector<HTMLElement>('.app-shell');
+    if (!shell || !document.documentElement.classList.contains('has-site-entry')) return;
+    shell.inert = true;
+    return () => { shell.inert = false; };
+  }, []);
+  useEffect(() => {
+    if (initialSurface !== 'town') document.documentElement.dataset.siteReady = 'true';
+  }, [initialSurface]);
   const initialPost = initialPostId ? posts.find((post) => post.id === initialPostId) : undefined;
   const [contentById, setContentById] = useState<Record<string, ArticleSection[]>>(() =>
     initialPostId && initialPostContent ? { [initialPostId]: initialPostContent } : {},
   );
-  const [contentError, setContentError] = useState<string>();
-  const [contentRetry, setContentRetry] = useState(0);
+  const [contentErrors, setContentErrors] = useState<Record<string, true>>({});
+  const contentCache = useRef(contentById);
+  const contentRequests = useRef(new Map<string, Promise<ArticleSection[]>>());
+  const townSceneRef = useRef<TownSceneHandle | null>(null);
+  const pendingArticle = useRef<{ id: string; camera?: TownCameraPose } | undefined>(undefined);
+  const pendingPlace = useRef<{ id: string; camera?: TownCameraPose; restoreView?: () => void } | undefined>(undefined);
+  const getTownCamera = useCallback(() => pendingArticle.current?.camera ?? pendingPlace.current?.camera ?? townSceneRef.current?.getCameraPose(), []);
+  const [blockedFriend, setBlockedFriend] = useState<FriendLink>();
+
+  const loadArticle = useCallback((id: string): Promise<ArticleSection[]> => {
+    if (contentCache.current[id]) return Promise.resolve(contentCache.current[id]);
+    const existing = contentRequests.current.get(id);
+    if (existing) return existing;
+    setContentErrors((current) => {
+      if (!current[id]) return current;
+      const next = { ...current }; delete next[id]; return next;
+    });
+    const request = fetch(`/data/posts/${encodeURIComponent(id)}.json`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data: unknown = await response.json();
+        if (!Array.isArray(data)) throw new Error('Invalid article payload');
+        return data as ArticleSection[];
+      })
+      .then((sections) => {
+        contentCache.current = { ...contentCache.current, [id]: sections };
+        setContentById(contentCache.current);
+        return sections;
+      })
+      .catch((error) => { setContentErrors((current) => ({ ...current, [id]: true })); throw error; })
+      .finally(() => { contentRequests.current.delete(id); });
+    contentRequests.current.set(id, request);
+    return request;
+  }, []);
   const [sidebarPanel, setSidebarPanel] = useState<SidebarPanel>('profile');
-  const [hoveredPostId, setHoveredPostId] = useState<string>();
+  const [hoveredTarget, setHoveredTarget] = useState<TownTarget>();
+  const hoveredPostId = hoveredTarget?.kind === 'post' ? hoveredTarget.id : undefined;
+  const hoveredPlaceId = hoveredTarget?.kind === 'place' ? hoveredTarget.id : undefined;
   const [hoverAnchor, setHoverAnchor] = useState<SceneAnchor>();
-  const [hoveredFeatureId, setHoveredFeatureId] = useState<string>();
-  const [hoverFeatureAnchor, setHoverFeatureAnchor] = useState<SceneAnchor>();
-  const [hoveredFriendId, setHoveredFriendId] = useState<string>();
-  const [hoveredDiaryId, setHoveredDiaryId] = useState<string>();
-  const [diaryAnchor, setDiaryAnchor] = useState<SceneAnchor>();
-  const [focusedDiaryId, setFocusedDiaryId] = useState<string>();
-  // The reading card floats over the scene; null means closed.
-  const [openDiaryId, setOpenDiaryId] = useState<string>();
-  // The reading card keeps its own anchor: hovering away must not move it.
-  const [cardAnchor, setCardAnchor] = useState<SceneAnchor>();
-  // Paging bumps this so the camera re-focuses even on a repeat visit.
-  const [diaryFocusRevision, setDiaryFocusRevision] = useState(0);
-  // Selecting a neighbour keeps the list open while the camera travels out to
-  // their hut, so the two states are tracked separately from hover.
-  const [selectedFriendId, setSelectedFriendId] = useState<string>();
-  const [focusedFriendId, setFocusedFriendId] = useState<string>();
-  const [friendAnchor, setFriendAnchor] = useState<SceneAnchor>();
+  const placeAnchor = hoverAnchor;
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>();
   const [activeTag, setActiveTag] = useState<string>();
@@ -210,14 +248,18 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const searchIndexRequested = useRef(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const [touchPostId, setTouchPostId] = useState<string>();
+  const [touchTarget, setTouchTarget] = useState<TownTarget>();
+  const touchPostId = touchTarget?.kind === 'post' ? touchTarget.id : undefined;
+  const touchPlaceId = touchTarget?.kind === 'place' ? touchTarget.id : undefined;
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchIme = useRef({ composing: false, endedAt: -Infinity });
   const mainSurfaceRef = useRef<HTMLDivElement>(null);
-  const { navigation, navigate: navigateTo } = useTownNavigation(posts, mainSurfaceRef, initialSurface, initialPost?.id);
+  const { navigation, navigate: navigateTo } = useTownNavigation(posts, mainSurfaceRef, getTownCamera, initialSurface, initialPost?.id);
   const { surface, postId: selectedPostId } = navigation;
+  const viewPath = surface === 'article' && selectedPostId ? `/posts/${encodeURIComponent(selectedPostId)}/` : surface === 'archive' ? '/posts/' : surface === 'about' ? '/about/' : '/';
+  const viewSnapshot = usePageViews(viewPath);
   useEffect(() => {
     if (surface !== 'town') void requestTownFonts();
   }, [surface]);
@@ -225,6 +267,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const postMap = useMemo(() => new Map(posts.map((post) => [post.id, post])), [posts]);
   const sortedPosts = useMemo(() => [...posts].sort((a, b) => +new Date(b.date) - +new Date(a.date)), [posts]);
   const searchTextByPost = useMemo(() => new Map((searchEntries ?? []).map((entry) => [entry.id, entry.searchText])), [searchEntries]);
+  const searchScores = useMemo(() => new Map(sortedPosts.map(post => [post.id, getScore(post, query, searchTextByPost.get(post.id))])), [sortedPosts, query, searchTextByPost]);
   const categories = useMemo(() => [...new Set(posts.map((post) => post.category))], [posts]);
   const tags = useMemo(() => [...new Set(posts.flatMap((post) => post.tags))], [posts]);
   // Build-time figures are deterministic, so they can be computed once per post set.
@@ -242,42 +285,23 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     return () => { cancelled = true; };
   }, []);
   const filteredPosts = useMemo(() => sortedPosts.filter((post) => {
-    const matchesQuery = !query || getScore(post, query, searchTextByPost.get(post.id)) > 0;
+    const matchesQuery = !query.trim() || (searchScores.get(post.id) ?? 0) > 0;
     const matchesCategory = !activeCategory || post.category === activeCategory;
     const matchesTag = !activeTag || post.tags.includes(activeTag);
     return matchesQuery && matchesCategory && matchesTag;
-  }), [activeCategory, activeTag, query, searchTextByPost, sortedPosts]);
-  const searchResults = useMemo(() => sortedPosts
-    .map((post) => ({ post, score: getScore(post, query, searchTextByPost.get(post.id)) }))
+  }), [activeCategory, activeTag, query, searchScores, sortedPosts]);
+  const searchResults = useMemo(() => filteredPosts
+    .map((post) => ({ post, score: searchScores.get(post.id) ?? 0 }))
     .filter((result) => result.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 6)
-    .map((result) => result.post), [query, searchTextByPost, sortedPosts]);
+    .map((result) => result.post), [filteredPosts, searchScores]);
   const selectedPost = selectedPostId ? postMap.get(selectedPostId) : undefined;
   const selectedSections = selectedPostId ? contentById[selectedPostId] : undefined;
   useEffect(() => {
-    if (surface !== 'article' || !selectedPostId || contentById[selectedPostId]) {
-      setContentError(undefined);
-      return;
-    }
-    let cancelled = false;
-    setContentError(undefined);
-    fetch(`/data/posts/${encodeURIComponent(selectedPostId)}.json`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data: unknown = await response.json();
-        if (!Array.isArray(data)) throw new Error('Invalid article payload');
-        return data as ArticleSection[];
-      })
-      .then((sections) => {
-        if (cancelled) return;
-        setContentById((current) => ({ ...current, [selectedPostId]: sections }));
-      })
-      .catch(() => {
-        if (!cancelled) setContentError(selectedPostId);
-      });
-    return () => { cancelled = true; };
-  }, [contentById, contentRetry, selectedPostId, surface]);
+    if (surface !== 'article' || !selectedPostId || contentById[selectedPostId] || contentErrors[selectedPostId]) return;
+    void loadArticle(selectedPostId).catch(() => {});
+  }, [contentById, contentErrors, loadArticle, selectedPostId, surface]);
   useEffect(() => {
     if (!(searchOpen || query.trim()) || searchEntries || searchIndexRequested.current) return;
     searchIndexRequested.current = true;
@@ -318,6 +342,14 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const sidebarModal = isMobile && mobileSidebarOpen;
   const highlightCategory = previewCategory ?? activeCategory;
   const highlightTag = previewTag ?? activeTag;
+  const matchingPostIds = useMemo(() => {
+    if (!query.trim() && !highlightCategory && !highlightTag) return undefined;
+    return sortedPosts.filter(post =>
+      (!query.trim() || (searchScores.get(post.id) ?? 0) > 0) &&
+      (!highlightCategory || post.category === highlightCategory) &&
+      (!highlightTag || post.tags.includes(highlightTag)),
+    ).map(post => post.id);
+  }, [query, highlightCategory, highlightTag, sortedPosts, searchScores]);
   const sidebarPosts = sidebarPanel === 'category-posts' ? sortedPosts.filter((post) => post.category === sidebarCategory) : sidebarPanel === 'tag-posts' ? sortedPosts.filter((post) => sidebarTag && post.tags.includes(sidebarTag)) : sortedPosts;
 
   useEffect(() => {
@@ -381,12 +413,15 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
         window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       }
       if (event.key === 'Escape') {
+        pendingArticle.current = undefined;
+        townSceneRef.current?.cancelFocus();
+        pendingPlace.current = undefined;
         setSearchOpen(false);
         inputRef.current?.blur();
-        setHoveredPostId(undefined);
+        setHoveredTarget(undefined);
         setHoverAnchor(undefined);
         setMobileSidebarOpen(false);
-        setTouchPostId(undefined);
+        setTouchTarget(undefined);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -394,62 +429,129 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   }, []);
 
   useEffect(() => {
+    pendingArticle.current = undefined;
+    townSceneRef.current?.cancelFocus();
     setMobileSidebarOpen(false);
-    setTouchPostId(undefined);
+    setTouchTarget(undefined);
     setSearchOpen(false);
     inputRef.current?.blur();
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
-    setHoveredFeatureId(undefined);
-    setHoverFeatureAnchor(undefined);
-    setSelectedFriendId(undefined);
-    setFocusedFriendId(undefined);
-    setFriendAnchor(undefined);
+    if (navigation.surface !== 'town') pendingPlace.current = undefined;
   }, [navigation]);
 
-  const navigate = (nextSurface: MainSurface, postId?: string) => {
+  const cancelPlace = () => { pendingPlace.current = undefined; setBlockedFriend(undefined); };
+  const finishPlace = () => {
+    const entry = pendingPlace.current;
+    if (!entry) return;
+    const { id, restoreView } = entry;
+    if (id === 'about') navigateTo('about');
+    else {
+      const friend = friendLinks.find(friend => `friend:${friend.id}` === id);
+      if (friend) {
+        const target = window.open(friend.url, '_blank');
+        if (target) target.opener = null;
+        else setBlockedFriend(friend);
+        restoreView?.();
+      }
+    }
+    pendingPlace.current = undefined;
+  };
+  const focusPlace = () => {
+    const entry = pendingPlace.current;
+    if (entry && !townSceneRef.current?.focusPlace(entry.id, finishPlace, cancelPlace)) finishPlace();
+  };
+  const selectPlace = (id: string) => {
+    if (id === 'about' && surface === 'about') { setMobileSidebarOpen(false); return; }
+    if (id !== 'about' && !friendLinks.some(friend => `friend:${friend.id}` === id)) return;
+    const fromTown = surface === 'town' && window.location.pathname === '/';
+    const camera = fromTown ? getTownCamera() : undefined;
+    const restoreView = camera && id !== 'about' ? pendingPlace.current?.restoreView ?? townSceneRef.current?.captureReturnView(camera) : undefined;
+    const entry = { id, camera, restoreView };
+    pendingArticle.current = undefined;
+    townSceneRef.current?.cancelFocus();
+    pendingPlace.current = entry;
+    setBlockedFriend(undefined);
     setMobileSidebarOpen(false);
-    setTouchPostId(undefined);
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    if (!fromTown || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { finishPlace(); return; }
+    mainSurfaceRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+    window.requestAnimationFrame(() => { if (pendingPlace.current === entry) focusPlace(); });
+  };
+
+  const navigate = (nextSurface: MainSurface, postId?: string) => {
+    navigateTo(nextSurface, postId);
+    cancelPlace();
+    townSceneRef.current?.cancelFocus();
+    setMobileSidebarOpen(false);
+    setTouchTarget(undefined);
     setSearchOpen(false);
     inputRef.current?.blur();
-    navigateTo(nextSurface, postId);
+    pendingArticle.current = undefined;
   };
 
   const openArticle = (id: string) => {
-    navigate('article', id);
+    // History changes before React commits; a late click must not restart a departing town.
+    const fromTown = surface === 'town' && window.location.pathname === '/';
+    const entry = { id, camera: fromTown ? getTownCamera() : undefined };
+    cancelPlace();
+    void loadArticle(id).catch(() => {});
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
+    setMobileSidebarOpen(false);
+    setTouchTarget(undefined);
+    setSearchOpen(false);
+    inputRef.current?.blur();
+    pendingArticle.current = entry;
+    const enter = () => { if (pendingArticle.current === entry) navigate('article', id); };
+    if (fromTown && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && townSceneRef.current?.focusPost(id, enter)) return;
+    enter();
   };
+
+  useEffect(() => {
+    if (!reducedMotion) return;
+    const place = pendingPlace.current;
+    if (place) {
+      townSceneRef.current?.cancelFocus();
+      pendingPlace.current = place;
+      finishPlace();
+    }
+    else if (pendingArticle.current) navigate('article', pendingArticle.current.id);
+  }, [reducedMotion]);
 
   const chooseCategory = (category?: string) => {
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
-    setTouchPostId(undefined);
+    setTouchTarget(undefined);
     setActiveCategory(category);
     setActiveTag(undefined);
     setSidebarCategory(category);
     setSidebarTag(undefined);
     setSidebarPanel(category ? 'category-posts' : 'categories');
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
   };
   const chooseTag = (tag?: string) => {
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
-    setTouchPostId(undefined);
+    setTouchTarget(undefined);
     setActiveTag(tag);
     setActiveCategory(undefined);
     setSidebarTag(tag);
     setSidebarCategory(undefined);
     setSidebarPanel(tag ? 'tag-posts' : 'tags');
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
   };
   const clearFilters = () => {
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    setTouchTarget(undefined);
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
     setQuery('');
@@ -459,15 +561,11 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     setSidebarTag(undefined);
     setSearchOpen(false);
   };
-  const onHoverPost = (id?: string, anchor?: SceneAnchor) => {
-    setHoveredPostId(id);
+  const onHoverTarget = (target?: TownTarget, anchor?: SceneAnchor) => {
+    setHoveredTarget(target);
     setHoverAnchor(anchor);
-    if (id) {
-      setHoveredFeatureId(undefined);
-      setHoverFeatureAnchor(undefined);
-    }
-    if (!id) {
-      setTouchPostId(undefined);
+    setTouchTarget(undefined);
+    if (!target) {
       setPreviewCategory(undefined);
       setPreviewTag(undefined);
     }
@@ -490,29 +588,29 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     window.location.assign(feature.href);
   };
   const onSidebarPostHover = (id?: string) => {
-    setHoveredPostId(id);
+    setHoveredTarget(id ? { kind: 'post', id } : undefined);
     setHoverAnchor(undefined);
   };
   const onCategoryPreview = (category?: string) => {
     setPreviewCategory(category);
     setPreviewTag(undefined);
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
   };
   const onTagPreview = (tag?: string) => {
     setPreviewTag(tag);
     setPreviewCategory(undefined);
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
   };
-  const onResolvePostAnchor = (id: string, anchor: SceneAnchor) => {
-    if (hoveredPostId === id) setHoverAnchor(anchor);
+  const onResolveTargetAnchor = (target: TownTarget, anchor: SceneAnchor) => {
+    if (hoveredTarget?.kind === target.kind && hoveredTarget.id === target.id) setHoverAnchor(anchor);
   };
   const openExplore = (panel: 'categories' | 'tags' | 'friends') => {
-    setTouchPostId(undefined);
+    setTouchTarget(undefined);
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
     // Re-opening the neighbour list should always start from a fresh overview.
     setSelectedFriendId(undefined);
@@ -522,93 +620,21 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     if (panel === 'tags') setSidebarPanel(sidebarTag ? 'tag-posts' : 'tags');
     if (panel === 'friends') setSidebarPanel('friends');
   };
-  const selectFriend = (id: string) => {
-    setSidebarPanel('friends');
-    setSelectedFriendId(id);
-    setFocusedFriendId(id);
-  };
-  // Clicking a hut keeps the visitor in town: it pins that neighbour's card,
-  // and the card carries the "visit" button. Only the list arrow opens a link.
-  const openFriendCard = (id: string) => {
-    // First click pins the card; clicking the same hut again opens the site.
-    if (selectedFriendId === id) {
-      const friend = friendLinks.find((item) => item.id === id);
-      if (friend) window.open(friend.url, '_blank', 'noopener');
+  const selectSceneTarget = (target: TownTarget, pointerType?: string) => {
+    if (pointerType === 'touch' && (touchTarget?.kind !== target.kind || touchTarget.id !== target.id)) {
+      setTouchTarget(target);
+      setHoveredTarget(undefined);
+      setHoverAnchor(undefined);
       return;
     }
-    setSidebarPanel('friends');
-    setSelectedFriendId(id);
-    setHoveredFriendId(undefined);
-    setFocusedFriendId(id);
-  };
-  // Clicking anywhere outside the pinned card dismisses it.
-  useEffect(() => {
-    if (!selectedFriendId) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest('.town-friend-tag') || target?.closest('.friend-row')) return;
-      setSelectedFriendId(undefined);
-      setFocusedFriendId(undefined);
-      setFriendAnchor(undefined);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [selectedFriendId]);
-  const onHoverFriend = (id?: string, anchor?: SceneAnchor) => {
-    setHoveredFriendId(id);
-    // Hover always previews the hut under the pointer; releasing the pointer
-    // restores the selected neighbour's pinned card.
-    if (id) setFriendAnchor(anchor);
-  };
-  const onResolveFriendAnchor = (id: string, anchor: SceneAnchor) => {
-    // Keep the card glued to the hut for both hover previews and selections,
-    // otherwise the hover card would stay at the raw pointer coordinates.
-    if (selectedFriendId === id || hoveredFriendId === id) setFriendAnchor(anchor);
-  };
-  const onHoverDiary = (id?: string, anchor?: SceneAnchor) => {
-    setHoveredDiaryId(id);
-    setDiaryAnchor(anchor);
-  };
-  const onResolveDiaryAnchor = (id: string, anchor: SceneAnchor) => {
-    if (hoveredDiaryId === id) setDiaryAnchor(anchor);
-    // The open card follows the board while the camera travels to it.
-    if (openDiaryId === id) setCardAnchor(anchor);
-  };
-  // Reading-card paging: move the camera to the matching board as well, so
-  // the card and the scene stay in sync while flipping through notes.
-  const diaryOrder = useMemo(() => sortedDiaryEntries(), []);
-  const openDiaryIndex = openDiaryId ? diaryOrder.findIndex((entry) => entry.id === openDiaryId) : -1;
-  const openDiaryEntryData = openDiaryIndex >= 0 ? diaryOrder[openDiaryIndex] : undefined;
-  const stepDiary = (delta: number) => {
-    const next = diaryOrder[openDiaryIndex + delta];
-    if (!next) return;
-    setOpenDiaryId(next.id);
-    setFocusedDiaryId(next.id);
-    setDiaryFocusRevision((value) => value + 1);
-  };
-  const openDiaryEntry = (id: string) => {
-    // The compact board opens the diary page; each lane board opens a
-    // reading card first, and that card can take the visitor to the page.
-    if (id === 'diary-all') { navigate('diary'); return; }
-    setFocusedDiaryId(id);
-    setDiaryFocusRevision((value) => value + 1);
-    setCardAnchor(diaryAnchor);
-    setOpenDiaryId(id);
-  };
-  const selectScenePost = (id: string, pointerType?: string) => {
-    if (pointerType === 'touch' && touchPostId !== id) {
-      setTouchPostId(id);
-      setHoveredPostId(undefined);
-      setHoverAnchor(undefined);
-    } else {
-      markExplored();
-      openArticle(id);
-    }
+    setTouchTarget(undefined);
+    if (target.kind === 'post') { markExplored(); openArticle(target.id); }
+    else selectPlace(target.id);
   };
   const openMobileSidebar = () => {
-    setHoveredPostId(undefined);
+    setHoveredTarget(undefined);
     setHoverAnchor(undefined);
-    setTouchPostId(undefined);
+    setTouchTarget(undefined);
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
     setSearchOpen(false);
@@ -622,10 +648,14 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     if (searchIme.current.composing || event.nativeEvent.isComposing || imeKey || (event.key === 'Enter' && performance.now() - searchIme.current.endedAt < 250)) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setSearchResultIndex((index) => Math.min(index + 1, Math.max(0, searchResults.length - 1)));
+      const index = Math.min(searchResultIndex + 1, Math.max(0, searchResults.length - 1));
+      setSearchResultIndex(index);
+      onSidebarPostHover(searchResults[index]?.id);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setSearchResultIndex((index) => Math.max(0, index - 1));
+      const index = Math.max(0, searchResultIndex - 1);
+      setSearchResultIndex(index);
+      onSidebarPostHover(searchResults[index]?.id);
     } else if (event.key === 'Enter' && searchResults[searchResultIndex]) {
       openArticle(searchResults[searchResultIndex].id);
       setSearchOpen(false);
@@ -649,8 +679,9 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
             </nav>
             <div className="mobile-sidebar-nav">
               <nav className="primary-nav">
-                <a className={`nav-item ${surface === 'town' && sidebarPanel === 'profile' ? 'is-active' : ''}`} href="/" onClick={(event) => handleInternalClick(event, () => navigate('town'))}>{icon('home')}<span>小镇首页</span><span className="nav-count">01</span></a>
-                <a className={`nav-item ${surface === 'archive' ? 'is-active' : ''}`} href="/posts/" onClick={(event) => handleInternalClick(event, () => { setQuery(''); setActiveCategory(undefined); setActiveTag(undefined); navigate('archive'); })}>{icon('archive')}<span>全部文章</span><span className="nav-count">{String(posts.length).padStart(2, '0')}</span></a>
+                <a className={`nav-item ${surface === 'town' && sidebarPanel === 'profile' ? 'is-active' : ''}`} href="/" onClick={(event) => handleInternalClick(event, () => navigate('town'))}>{icon('home')}<span>小镇</span></a>
+                <a className={`nav-item ${surface === 'archive' ? 'is-active' : ''}`} href="/posts/" onClick={(event) => handleInternalClick(event, () => { setQuery(''); setActiveCategory(undefined); setActiveTag(undefined); navigate('archive'); })}>{icon('archive')}<span>档案</span></a>
+                <a className={`nav-item ${surface === 'about' ? 'is-active' : ''}`} href="/about/" onClick={(event) => handleInternalClick(event, () => selectPlace('about'))}>{icon('home')}<span>关于</span></a>
               </nav>
               <div className="sidebar-section-label">探索</div>
               <nav className="secondary-nav">
@@ -664,7 +695,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
             </div>
           </div>
           <div className={`sidebar-content-scroll ${sidebarPanel === 'profile' ? 'is-profile' : ''}`}>
-            <SidebarContent mobileOpen={mobileSidebarOpen} panel={sidebarPanel} posts={sidebarPosts} categories={categories} tags={tags} activeCategory={sidebarCategory} activeTag={sidebarTag} hoveredPostId={hoveredPostId} onHover={onSidebarPostHover} onHoverFeature={onHoverFeature} selectedFriendId={selectedFriendId} onHoverFriend={(id) => setHoveredFriendId(id)} onSelectFriend={openFriendCard} onCategoryPreview={onCategoryPreview} onTagPreview={onTagPreview} onCategory={chooseCategory} onTag={chooseTag} onOpenArticle={openArticle} onBack={() => { setPreviewCategory(undefined); setPreviewTag(undefined); setSidebarPanel(sidebarCategory ? 'categories' : sidebarTag ? 'tags' : 'profile'); setSidebarCategory(undefined); setSidebarTag(undefined); setActiveCategory(undefined); setActiveTag(undefined); }} />
+            <SidebarContent onHoverPlace={(id, anchor) => { setHoveredTarget(id ? { kind: 'place', id } : undefined); setHoverAnchor(anchor); }} onSelectPlace={selectPlace} mobileOpen={mobileSidebarOpen} panel={sidebarPanel} posts={sidebarPosts} categories={categories} tags={tags} activeCategory={sidebarCategory} activeTag={sidebarTag} hoveredPostId={hoveredPostId} onHover={onSidebarPostHover} onCategoryPreview={onCategoryPreview} onTagPreview={onTagPreview} onCategory={chooseCategory} onTag={chooseTag} onOpenArticle={openArticle} onBack={() => { setPreviewCategory(undefined); setPreviewTag(undefined); setSidebarPanel(sidebarCategory ? 'categories' : sidebarTag ? 'tags' : 'profile'); setSidebarCategory(undefined); setSidebarTag(undefined); setActiveCategory(undefined); setActiveTag(undefined); }} />
           </div>
         </div>
         <div className="sidebar-footer">
@@ -681,9 +712,9 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
       <main className="main-surface" inert={sidebarModal}>
         <header className={`topnav ${searchOpen ? 'is-search-open' : ''}`}>
           <button ref={menuButtonRef} className="mobile-sidebar-toggle" type="button" aria-label={mobileSidebarOpen ? '关闭侧边栏' : '打开侧边栏'} aria-expanded={mobileSidebarOpen} aria-controls="site-sidebar" onClick={openMobileSidebar}>{icon(mobileSidebarOpen ? 'close' : 'menu')}</button>
-          <a className="top-wordmark" href="/" aria-label={`${siteConfig.title} 首页`} onClick={(event) => handleInternalClick(event, () => navigate('town'))}><span>Claran</span> <strong>Blog</strong></a>
-<nav className="desktop-top-links" aria-label="主导航"><a className={`topnav-link ${surface === 'town' ? 'is-active' : ''}`} href="/" onClick={(event) => handleInternalClick(event, () => navigate('town'))}><span>小镇</span></a><a className={`topnav-link ${surface === 'about' ? 'is-active' : ''}`} href="/about/" onClick={(event) => handleInternalClick(event, () => navigate('about'))}><span>关于</span></a><a className={`topnav-link ${surface === 'diary' ? 'is-active' : ''}`} href="/diary/" onClick={(event) => handleInternalClick(event, () => navigate('diary'))}><span>短日记</span></a><a className={`topnav-link ${surface === 'archive' ? 'is-active' : ''}`} href="/posts/" onClick={(event) => handleInternalClick(event, () => { setQuery(''); setActiveCategory(undefined); setActiveTag(undefined); navigate('archive'); })}><span>档案</span></a><a className="topnav-link topnav-classic" href={siteConfig.classicUrl} target="_blank" rel="noreferrer noopener">旧版博客{icon('external')}</a></nav>
-          <div className="topnav-center" id="topnav-search"><div className="top-search"><span>{icon('search')}</span><input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); setSearchResultIndex(0); }} onFocus={() => setSearchOpen(true)} onCompositionStart={() => { searchIme.current.composing = true; }} onCompositionEnd={() => { searchIme.current.composing = false; searchIme.current.endedAt = performance.now(); }} onKeyDown={onSearchKeyDown} placeholder="寻找一篇笔记…" aria-label="搜索文章" /><kbd>⌘ K</kbd>{searchOpen && query && <SearchDropdown results={searchResults} activeIndex={searchResultIndex} onHover={onSidebarPostHover} onOpen={openArticle} onArchive={() => { setSearchOpen(false); navigate('archive'); }} status={searchIndexStatus} onRetry={() => { searchIndexRequested.current = false; setSearchIndexStatus('idle'); setSearchRetry((value) => value + 1); }} />}</div></div>
+          <a className="top-wordmark" href="https://github.com/BURIBURI-ZAEMON1/Blog-Town" target="_blank" rel="noreferrer noopener" aria-label="Blog Town GitHub 仓库"><span>Blog</span> <strong>Town</strong>{icon('external')}</a>
+          <nav className="desktop-top-links" aria-label="主导航"><a className={`topnav-link ${surface === 'town' ? 'is-active' : ''}`} href="/" onClick={(event) => handleInternalClick(event, () => navigate('town'))}><span>小镇</span></a><a className={`topnav-link ${surface === 'archive' ? 'is-active' : ''}`} href="/posts/" onClick={(event) => handleInternalClick(event, () => { setQuery(''); setActiveCategory(undefined); setActiveTag(undefined); navigate('archive'); })}><span>档案</span></a><a className={`topnav-link ${surface === 'about' ? 'is-active' : ''}`} href="/about/" onClick={(event) => handleInternalClick(event, () => selectPlace('about'))}><span>关于</span></a></nav>
+          <div className="topnav-center" id="topnav-search"><div className="top-search"><span>{icon('search')}</span><input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setHoveredTarget(undefined); setHoverAnchor(undefined); setTouchTarget(undefined); setSearchOpen(true); setSearchResultIndex(0); }} onFocus={() => setSearchOpen(true)} onCompositionStart={() => { searchIme.current.composing = true; }} onCompositionEnd={() => { searchIme.current.composing = false; searchIme.current.endedAt = performance.now(); }} onKeyDown={onSearchKeyDown} placeholder="寻找一篇笔记…" aria-label="搜索文章" /><kbd>⌘ K</kbd>{searchOpen && query && <SearchDropdown results={searchResults} activeIndex={searchResultIndex} onHover={onSidebarPostHover} onOpen={openArticle} onArchive={() => { setSearchOpen(false); navigate('archive'); }} status={searchIndexStatus} onRetry={() => { searchIndexRequested.current = false; setSearchIndexStatus('idle'); setSearchRetry((value) => value + 1); }} />}</div></div>
           <div className="topnav-actions"><button className="mobile-search-toggle" aria-controls="topnav-search" aria-label={searchOpen ? '关闭搜索' : '打开搜索'} aria-expanded={searchOpen} onClick={() => { if (searchOpen) { setSearchOpen(false); inputRef.current?.blur(); } else { setSearchOpen(true); window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); } }}>{icon(searchOpen ? 'close' : 'search')}</button><button className="mode-button" onClick={toggleColorMode} aria-label="切换昼夜模式">{colorMode === 'day' ? icon('moon') : icon('sun')}<span>{colorMode === 'day' ? '夜间' : '日间'}</span></button><label className="season-control" title={SEASON_PROFILES[season].description}>
             <span className="visually-hidden">小镇季节</span>{icon(SEASON_PROFILES[season].glyph)}
             <select aria-label="小镇季节" value={automaticSeason ? 'auto' : season} onChange={(event) => {
@@ -702,7 +733,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
         <div className="main-scroll" ref={mainSurfaceRef}>
         {surface === 'town' && <section className="town-home">
           <h1 className="visually-hidden">{siteConfig.title} — {siteConfig.tagline}</h1>
-          <TownStage posts={posts} layout={layout} newPostIds={newPostIds} guidePostId={guidePostId} onTownExplored={markExplored} season={season} activePostId={selectedPostId} hoveredPostId={touchPostId ?? hoveredPostId} hoveredFeatureId={hoveredFeatureId} hoveredFriendId={hoveredFriendId} selectedFriendId={selectedFriendId} focusedFriendId={focusedFriendId} hoveredDiaryId={hoveredDiaryId} focusedDiaryId={focusedDiaryId} diaryFocusRevision={diaryFocusRevision} diaryMode={diaryMode} query={query} category={highlightCategory} tag={highlightTag} categoryPreview={Boolean(previewCategory)} tagPreview={Boolean(previewTag)} colorMode={colorMode} reducedMotion={reducedMotion} onHoverPost={onHoverPost} onHoverFeature={onHoverFeature} onHoverFriend={onHoverFriend} onHoverDiary={onHoverDiary} onResolvePostAnchor={onResolvePostAnchor} onResolveFeatureAnchor={onResolveFeatureAnchor} onResolveFriendAnchor={onResolveFriendAnchor} onResolveDiaryAnchor={onResolveDiaryAnchor} onSelectPost={selectScenePost} onOpenFeature={openFeature} onSelectFriend={selectFriend} onSelectDiary={openDiaryEntry} hoveredPost={hoveredPost} hoverAnchor={hoverAnchor} hoveredFeature={hoveredFeature} featureAnchor={hoverFeatureAnchor} selectedFriend={activeFriend} friendAnchor={friendAnchor} hoveredDiary={activeDiaryEntry} diaryAnchor={diaryAnchor} diarySingle={diaryBoardSummary} touchPost={touchPost} onCloseTouchPreview={() => setTouchPostId(undefined)} />
+          <TownStage initialCamera={navigation.restore?.camera} onSceneError={finishPlace} onSceneReady={focusPlace} target={touchTarget ?? hoveredTarget} matchingPostIds={matchingPostIds} onHoverTarget={onHoverTarget} onResolveTargetAnchor={onResolveTargetAnchor} onSelectTarget={selectSceneTarget} sceneRef={townSceneRef} posts={posts} layout={layout} newPostIds={newPostIds} guidePostId={guidePostId} onTownExplored={markExplored} season={season} colorMode={colorMode} reducedMotion={reducedMotion} hoveredPost={hoveredPost} hoverAnchor={hoverAnchor} touchPost={touchPost} touchPlaceId={touchPlaceId} onCloseTouchPreview={() => setTouchTarget(undefined)} />
           <p className="mobile-town-hint">点击建筑预览，再次点击或选择「阅读文章」打开；单指任意方向拖动小镇，双指捏合缩放。在小镇外滑动可浏览页面。</p>
           {openDiaryEntryData && <DiaryReadingCard entry={openDiaryEntryData} index={openDiaryIndex} total={diaryOrder.length} anchor={cardAnchor} onPrev={() => stepDiary(-1)} onNext={() => stepDiary(1)} onClose={() => setOpenDiaryId(undefined)} />}
           <TownStatStrip stats={siteStats} totals={siteTotals} onAbout={() => navigate('about')} />
@@ -711,30 +742,46 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
             <RecentPosts posts={filteredPosts.slice(0, 5)} hasFilter={Boolean(query || activeCategory || activeTag)} onOpen={openArticle} onClear={clearFilters} />
           </div>
         </section>}
+        {surface === 'about' && <AboutView posts={posts} totals={viewSnapshot?.totals} />}
         {surface === 'archive' && <ArchiveView posts={filteredPosts} onOpen={openArticle} />}
-        {surface === 'about' && <AboutView counts={{ posts: posts.length, categories: categories.length, tags: tags.length, words: siteStats.words, days: siteStats.days }} totals={siteTotals} />}
-        {surface === 'diary' && <DiaryView hash={navigation.hash} diaryMode={diaryMode} onChooseMode={chooseDiaryMode} />}
-        {surface === 'article' && selectedPost && selectedSections && layout && <ArticleView colorMode={colorMode} navigation={navigation} post={selectedPost} sections={selectedSections} layout={layout} scrollRoot={mainSurfaceRef} onOpen={openArticle} seriesPosts={selectedPost.series ? sortedPosts.filter((post) => post.series === selectedPost.series).sort((a, b) => (a.seriesIndex ?? 0) - (b.seriesIndex ?? 0)) : []} />}
-        {surface === 'article' && selectedPost && !selectedSections && <ArticleLoading post={selectedPost} error={contentError === selectedPost.id} onRetry={() => { setContentError(undefined); setContentRetry((value) => value + 1); }} />}
+        {surface === 'article' && selectedPost && selectedSections && layout && <ArticleView readerCount={viewSnapshot?.readers} colorMode={colorMode} navigation={navigation} post={selectedPost} sections={selectedSections} layout={layout} scrollRoot={mainSurfaceRef} onOpen={openArticle} seriesPosts={selectedPost.series ? sortedPosts.filter((post) => post.series === selectedPost.series).sort((a, b) => (a.seriesIndex ?? 0) - (b.seriesIndex ?? 0)) : []} />}
+        {surface === 'article' && selectedPost && !selectedSections && <ArticleLoading post={selectedPost} error={Boolean(contentErrors[selectedPost.id])} onRetry={() => { void loadArticle(selectedPost.id).catch(() => {}); }} />}
         {surface === 'article' && !selectedPost && <EmptyView title="还没有选择文章" copy="从小镇或侧边栏打开一篇笔记吧。" action="回到小镇" onAction={() => navigate('town')} />}
         </div>
       </main>
+      {blockedFriend && <div className="friend-visit-fallback" role="status"><span>浏览器拦截了新标签页。</span><a href={blockedFriend.url} target="_blank" rel="noreferrer noopener" onClick={() => setBlockedFriend(undefined)}>访问{blockedFriend.nickname}{icon('external')}</a><button type="button" aria-label="关闭跳转提示" onClick={() => setBlockedFriend(undefined)}>{icon('close')}</button></div>}
+      <PlaceTooltip id={hoveredPlaceId} anchor={placeAnchor} layout={layout} />
     </div>
   );
 }
 
-function SidebarContent({ mobileOpen, panel, posts, categories, tags, activeCategory, activeTag, hoveredPostId, onHover, onHoverFeature, selectedFriendId, onHoverFriend, onSelectFriend, onCategoryPreview, onTagPreview, onCategory, onTag, onOpenArticle, onBack }: { mobileOpen: boolean; panel: SidebarPanel; posts: TownPostSummary[]; categories: string[]; tags: string[]; activeCategory?: string; activeTag?: string; hoveredPostId?: string; onHover: (id?: string) => void; onHoverFeature: (id?: string) => void; selectedFriendId?: string; onHoverFriend: (id?: string) => void; onSelectFriend: (id: string) => void; onCategoryPreview: (value?: string) => void; onTagPreview: (value?: string) => void; onCategory: (value?: string) => void; onTag: (value?: string) => void; onOpenArticle: (id: string) => void; onBack: () => void }) {
-  if (panel === 'categories' || panel === 'category-posts') return <div className="sidebar-panel"><SidebarPanelHeader title={panel === 'category-posts' ? activeCategory ?? '分类文章' : '分类'} eyebrow="CATEGORIES" onBack={panel === 'category-posts' ? onBack : undefined} />{panel === 'categories' ? <div className="sidebar-taxonomy">{categories.map((category) => <button key={category} className={activeCategory === category ? 'is-selected' : ''} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onCategoryPreview(category); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onCategoryPreview(undefined); }} onClick={() => onCategory(category)}><span>{category}</span><b>{posts.filter((post) => post.category === category).length}</b></button>)}</div> : <SidebarPostList posts={posts} hoveredPostId={hoveredPostId} onHover={onHover} onOpenArticle={onOpenArticle} />}</div>;
-  if (panel === 'tags' || panel === 'tag-posts') return <div className="sidebar-panel"><SidebarPanelHeader title={panel === 'tag-posts' ? `#${activeTag ?? '标签'}` : '标签'} eyebrow="TAGS" onBack={panel === 'tag-posts' ? onBack : undefined} />{panel === 'tags' ? <div className="sidebar-tags">{tags.map((tag) => <button key={tag} className={activeTag === tag ? 'is-selected' : ''} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onTagPreview(tag); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onTagPreview(undefined); }} onClick={() => onTag(tag)}>#{tag}</button>)}</div> : <SidebarPostList posts={posts} hoveredPostId={hoveredPostId} onHover={onHover} onOpenArticle={onOpenArticle} />}</div>;
-  if (panel === 'friends') return <div className="sidebar-panel"><SidebarPanelHeader title="友邻" eyebrow="FRIEND LINKS" />{friendLinks.length ? <div className="friends-list">{friendLinks.map((friend) => <div className={`friend-row ${selectedFriendId === friend.id ? 'is-selected' : ''}`} key={friend.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHoverFriend(friend.id); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onHoverFriend(undefined); }}><button type="button" className="friend-pick" onClick={() => onSelectFriend(friend.id)} aria-pressed={selectedFriendId === friend.id}><span className="friend-avatar"><img src={friend.avatar} alt="" loading="lazy" /></span><span><strong>{friend.nickname}</strong>{friend.description && <small>{friend.description}</small>}</span></button><a className="friend-visit" href={friend.url} target="_blank" rel="noreferrer noopener" aria-label={`访问 ${friend.nickname} 的网站`}>{icon('external')}</a></div>)}</div> : <div className="sidebar-empty">还没有友邻，等一封新信。</div>}</div>;
+function SidebarContent({ onHoverPlace, onSelectPlace, mobileOpen, panel, posts, categories, tags, activeCategory, activeTag, hoveredPostId, onHover, onCategoryPreview, onTagPreview, onCategory, onTag, onOpenArticle, onBack }: { onHoverPlace: (id?: string, anchor?: SceneAnchor) => void; onSelectPlace: (id: string) => void; mobileOpen: boolean; panel: SidebarPanel; posts: TownPostSummary[]; categories: string[]; tags: string[]; activeCategory?: string; activeTag?: string; hoveredPostId?: string; onHover: (id?: string) => void; onCategoryPreview: (value?: string) => void; onTagPreview: (value?: string) => void; onCategory: (value?: string) => void; onTag: (value?: string) => void; onOpenArticle: (id: string) => void; onBack: () => void }) {
+  if (panel === 'categories' || panel === 'category-posts') return <div className="sidebar-panel"><SidebarPanelHeader title={panel === 'category-posts' ? activeCategory ?? '分类文章' : '分类'} eyebrow="CATEGORIES" onBack={panel === 'category-posts' ? onBack : undefined} />{panel === 'categories' ? <div className="sidebar-taxonomy">{categories.map((category) => <button key={category} className={activeCategory === category ? 'is-selected' : ''} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onCategoryPreview(category); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onCategoryPreview(undefined); }} onFocus={() => onCategoryPreview(category)} onBlur={() => onCategoryPreview(undefined)} onClick={() => onCategory(category)}><span>{category}</span><b>{posts.filter((post) => post.category === category).length}</b></button>)}</div> : <SidebarPostList posts={posts} hoveredPostId={hoveredPostId} onHover={onHover} onOpenArticle={onOpenArticle} />}</div>;
+  if (panel === 'tags' || panel === 'tag-posts') return <div className="sidebar-panel"><SidebarPanelHeader title={panel === 'tag-posts' ? `#${activeTag ?? '标签'}` : '标签'} eyebrow="TAGS" onBack={panel === 'tag-posts' ? onBack : undefined} />{panel === 'tags' ? <div className="sidebar-tags">{tags.map((tag) => <button key={tag} className={activeTag === tag ? 'is-selected' : ''} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onTagPreview(tag); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onTagPreview(undefined); }} onFocus={() => onTagPreview(tag)} onBlur={() => onTagPreview(undefined)} onClick={() => onTag(tag)}>#{tag}</button>)}</div> : <SidebarPostList posts={posts} hoveredPostId={hoveredPostId} onHover={onHover} onOpenArticle={onOpenArticle} />}</div>;
+  if (panel === 'friends') return <div className="sidebar-panel"><SidebarPanelHeader title="友邻" eyebrow="FRIEND LINKS" />{friendLinks.length ? <div className="friends-list">{friendLinks.map((friend) => <a className="friend-row" onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHoverPlace(`friend:${friend.id}`, { x: event.clientX, y: event.clientY }); }} onPointerLeave={() => onHoverPlace(undefined)} onFocus={(event) => { const rect = event.currentTarget.getBoundingClientRect(); onHoverPlace(`friend:${friend.id}`, { x: rect.right, y: rect.top }); }} onBlur={() => onHoverPlace(undefined)} onClick={(event) => handleInternalClick(event, () => onSelectPlace(`friend:${friend.id}`))} href={friend.url} target="_blank" rel="noreferrer noopener" key={friend.id}><span className="friend-avatar"><img src={friend.avatar} alt="" loading="lazy" /></span><span><strong>{friend.nickname}</strong>{friend.description && <small>{friend.description}</small>}</span>{icon('external')}</a>)}</div> : <div className="sidebar-empty">还没有友邻，等一封新信。</div>}</div>;
   if (panel === 'list') return <div className="sidebar-panel list-panel"><SidebarPanelHeader title="文章列表" eyebrow="ALL NOTES" /><SidebarPostList posts={posts} hoveredPostId={hoveredPostId} onHover={onHover} onOpenArticle={onOpenArticle} /></div>;
-  return <div className="profile-panel" onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHoverFeature('about'); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onHoverFeature(undefined); }}><SidebarImage className="profile-avatar" src={siteConfig.profile.avatar} alt={siteConfig.profile.name} mobileOpen={mobileOpen} /><span className="panel-eyebrow">ABOUT ME</span><h2>{siteConfig.profile.name}</h2><strong className="profile-headline">{siteConfig.profile.headline}</strong><p>{siteConfig.profile.bio}</p>{siteConfig.profile.links.length > 0 && <div className="profile-links">{siteConfig.profile.links.map((link) => <a key={link.id} href={link.url} aria-label={link.label} title={link.label} target={link.url.startsWith('http') ? '_blank' : undefined} rel={link.url.startsWith('http') ? 'noreferrer noopener' : undefined}><img className="profile-link-logo" src={link.logo} alt="" loading="lazy" /><span className="visually-hidden">{link.label}</span></a>)}</div>}<a className="profile-about-link" href="/about/">阅读完整介绍 {icon('arrow')}</a></div>;
+  return <div className="profile-panel"><a className="profile-avatar-link" href="/about/" aria-label={`关于${siteConfig.profile.name}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHoverPlace('about', { x: event.clientX, y: event.clientY }); }} onPointerLeave={() => onHoverPlace(undefined)} onFocus={(event) => { const rect = event.currentTarget.getBoundingClientRect(); onHoverPlace('about', { x: rect.right, y: rect.top }); }} onBlur={() => onHoverPlace(undefined)} onClick={(event) => handleInternalClick(event, () => onSelectPlace('about'))}><SidebarImage className="profile-avatar" src={siteConfig.profile.avatar} alt="" mobileOpen={mobileOpen} /></a><span className="panel-eyebrow">ABOUT ME</span><h2>{siteConfig.profile.name}</h2><strong className="profile-headline">{siteConfig.profile.headline}</strong><p>{siteConfig.profile.bio}</p>{siteConfig.profile.links.length > 0 && <div className="profile-links">{siteConfig.profile.links.map((link) => <a key={link.id} href={link.url} aria-label={link.label} title={link.label} target={link.url.startsWith('http') ? '_blank' : undefined} rel={link.url.startsWith('http') ? 'noreferrer noopener' : undefined}><img className="profile-link-logo" src={link.logo} alt="" loading="lazy" /><span className="visually-hidden">{link.label}</span></a>)}</div>}</div>;
 }
 
 function SidebarPanelHeader({ title, eyebrow, onBack }: { title: string; eyebrow: string; onBack?: () => void }) { return <div className="sidebar-panel-header">{onBack && <button onClick={onBack} aria-label="返回面板">{icon('back')}</button>}<div><span>{eyebrow}</span><strong>{title}</strong></div></div>; }
-function SidebarPostList({ posts, hoveredPostId, onHover, onOpenArticle }: { posts: TownPostSummary[]; hoveredPostId?: string; onHover: (id?: string) => void; onOpenArticle: (id: string) => void }) { return <div className="sidebar-posts">{posts.map((post, index) => <a key={post.id} href={`/posts/${encodeURIComponent(post.id)}/`} className={`sidebar-post ${hoveredPostId === post.id ? 'is-hovered' : ''}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHover(post.id); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onHover(undefined); }} onClick={(event) => handleInternalClick(event, () => onOpenArticle(post.id))}><span className="sidebar-post-index">{String(index + 1).padStart(2, '0')}</span><span><strong>{post.title}</strong><small>{post.category} · {formatDate(post.date)}</small></span>{icon('chevron')}</a>)}</div>; }
+function SidebarPostList({ posts, hoveredPostId, onHover, onOpenArticle }: { posts: TownPostSummary[]; hoveredPostId?: string; onHover: (id?: string) => void; onOpenArticle: (id: string) => void }) { return <div className="sidebar-posts">{posts.map((post, index) => <a key={post.id} href={`/posts/${encodeURIComponent(post.id)}/`} className={`sidebar-post ${hoveredPostId === post.id ? 'is-hovered' : ''}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHover(post.id); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onHover(undefined); }} onFocus={() => onHover(post.id)} onBlur={() => onHover(undefined)} onClick={(event) => handleInternalClick(event, () => onOpenArticle(post.id))}><span className="sidebar-post-index">{String(index + 1).padStart(2, '0')}</span><span><strong>{post.title}</strong><small>{post.category} · {formatDate(post.date)}</small></span>{icon('chevron')}</a>)}</div>; }
 
-function SearchDropdown({ results, activeIndex, onHover, onOpen, onArchive, status, onRetry }: { results: TownPostSummary[]; activeIndex: number; onHover: (id?: string) => void; onOpen: (id: string) => void; onArchive: () => void; status: 'idle' | 'loading' | 'error'; onRetry: () => void }) { return <div className="search-dropdown"><span className="dropdown-label">SEARCHING THE TOWN · {status === 'loading' ? '…' : results.length}</span>{status === 'loading' ? <div className="empty-search" role="status" aria-live="polite">正在搜索全文…</div> : status === 'error' ? <div className="empty-search" role="alert">全文搜索暂时不可用。<button type="button" onClick={onRetry}>重新载入</button></div> : results.length ? results.map((post, index) => <a key={post.id} href={`/posts/${encodeURIComponent(post.id)}/`} className={`search-result ${index === activeIndex ? 'is-highlighted' : ''}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHover(post.id); }} onClick={(event) => handleInternalClick(event, () => onOpen(post.id))}><span className="search-result-index">0{index + 1}</span><span><strong>{post.title}</strong><small>{post.category} · {post.readingTime} min</small></span>{icon('arrow')}</a>) : <div className="empty-search">没有找到相关笔记。</div>}{status === 'idle' && results.length > 0 && <a className="dropdown-full" href="/posts/" onClick={(event) => handleInternalClick(event, onArchive)}>查看全部结果 {icon('arrow')}</a>}</div>; }
+function SearchDropdown({ results, activeIndex, onHover, onOpen, onArchive, status, onRetry }: { results: TownPostSummary[]; activeIndex: number; onHover: (id?: string) => void; onOpen: (id: string) => void; onArchive: () => void; status: 'idle' | 'loading' | 'error'; onRetry: () => void }) { return <div className="search-dropdown"><span className="dropdown-label">SEARCHING THE TOWN · {status === 'loading' ? '…' : results.length}</span>{status === 'loading' ? <div className="empty-search" role="status" aria-live="polite">正在搜索全文…</div> : status === 'error' ? <div className="empty-search" role="alert">全文搜索暂时不可用。<button type="button" onClick={onRetry}>重新载入</button></div> : results.length ? results.map((post, index) => <a key={post.id} href={`/posts/${encodeURIComponent(post.id)}/`} className={`search-result ${index === activeIndex ? 'is-highlighted' : ''}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') onHover(post.id); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse') onHover(undefined); }} onFocus={() => onHover(post.id)} onBlur={() => onHover(undefined)} onClick={(event) => handleInternalClick(event, () => onOpen(post.id))}><span className="search-result-index">0{index + 1}</span><span><strong>{post.title}</strong><small>{post.category} · {post.readingTime} min</small></span>{icon('arrow')}</a>) : <div className="empty-search">没有找到相关笔记。</div>}{status === 'idle' && results.length > 0 && <a className="dropdown-full" href="/posts/" onClick={(event) => handleInternalClick(event, onArchive)}>查看全部结果 {icon('arrow')}</a>}</div>; }
+
+function PlaceTooltip({ id, anchor, layout }: { id?: string; anchor?: SceneAnchor; layout?: TownLayout }) {
+  if (!id || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return null;
+  const width = 260;
+  const left = Math.max(12, Math.min(anchor.x + 16, window.innerWidth - width - 12));
+  const top = Math.max(76, Math.min(anchor.y + 16, window.innerHeight - 170));
+  return <div className="town-tooltip town-place-tooltip" role="status" style={{ left, top }}><PlaceSummary id={id} layout={layout} /></div>;
+}
+
+function PlaceSummary({ id, layout }: { id: string; layout?: TownLayout }) {
+  const friend = friendLinks.find(friend => `friend:${friend.id}` === id);
+  const feature = layout?.features?.find(feature => feature.id === id);
+  if (!friend && !feature) return null;
+  return friend ? <><div className="place-tooltip-heading"><img src={friend.avatar} alt="" /><strong>{friend.nickname}</strong></div>{friend.description && <p>{friend.description}</p>}</> : <><strong>{feature!.title}</strong><p>{feature!.summary}</p></>;
+}
 
 const isUsableAnchor = (anchor?: SceneAnchor): anchor is SceneAnchor =>
   !!anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y);
@@ -818,7 +865,7 @@ const ArticleSectionContent = memo(function ArticleSectionContent({ html }: { ht
 
 type ArticleHeading = NonNullable<ArticleSection['heading']>;
 
-function ArticleView({ post, sections, layout, seriesPosts, scrollRoot, onOpen, navigation, colorMode }: { colorMode: ColorMode; navigation: TownNavigation; post: TownPostSummary; sections: ArticleSection[]; layout: TownLayout; seriesPosts: TownPostSummary[]; scrollRoot: React.RefObject<HTMLElement | null>; onOpen: (id: string) => void }) {
+function ArticleView({ readerCount, post, sections, layout, seriesPosts, scrollRoot, onOpen, navigation, colorMode }: { readerCount?: number; colorMode: ColorMode; navigation: TownNavigation; post: TownPostSummary; sections: ArticleSection[]; layout: TownLayout; seriesPosts: TownPostSummary[]; scrollRoot: React.RefObject<HTMLElement | null>; onOpen: (id: string) => void }) {
   const headings = useMemo(() => sections.flatMap((section) => section.heading ? [section.heading] : []), [sections]);
   const townMap = useMemo(() => createTownMapModel(layout, post.id), [layout, post.id]);
   const seriesIndex = seriesPosts.findIndex((item) => item.id === post.id);
@@ -1007,7 +1054,7 @@ function ArticleView({ post, sections, layout, seriesPosts, scrollRoot, onOpen, 
   }, [collapsed, sections]);
 
   // Keep the comment anchor available during lazy loading for sign-in return links.
-  return <section className="article-page"><div className="article-layout"><article><span className="section-eyebrow">FIELD NOTE · {formatDate(post.date).toUpperCase()}</span><h1>{post.title}</h1><p className="article-dek">{post.description}</p><div className="article-meta"><span>{post.category}</span><span>·</span><span>{post.readingTime} 分钟阅读</span><span>·</span><span>{post.wordCount} 字</span>{viewCount !== undefined && <><span>·</span><span className="article-view-count">{formatViews(viewCount)} 次阅读</span></>}{post.series && <><span>·</span><span>{post.series} / {(post.seriesIndex ?? 0) + 1}</span></>}</div>{seriesPosts.length > 1 && <SeriesDrawer posts={seriesPosts} selectedPostId={post.id} onOpenArticle={onOpen} />}{post.cover && <figure className="article-cover"><img src={post.cover} alt={post.coverAlt ?? post.title} /></figure>}<div className="article-body">{sections.map((section, index) => {
+  return <section className="article-page"><div className="article-layout"><article><span className="section-eyebrow">FIELD NOTE · {formatDate(post.date).toUpperCase()}</span><h1>{post.title}</h1><p className="article-dek">{post.description}</p><div className="article-meta"><span>{post.category}</span><span>·</span><span>{post.readingTime} 分钟阅读</span><span>·</span><span>{post.wordCount} 字</span>{post.series && <><span>·</span><span>{post.series} / {(post.seriesIndex ?? 0) + 1}</span></>}{readerCount !== undefined && <><span>·</span><span className="article-readers">{readerCount.toLocaleString()} 人看过</span></>}</div>{seriesPosts.length > 1 && <SeriesDrawer posts={seriesPosts} selectedPostId={post.id} onOpenArticle={onOpen} />}{post.cover && <figure className="article-cover"><img src={post.cover} alt={post.coverAlt ?? post.title} /></figure>}<div className="article-body">{sections.map((section, index) => {
     const ancestorHidden = hiddenSections[index];
     const ownCollapsed = section.heading ? Boolean(collapsed[section.heading.id]) : false;
     const Heading = section.heading ? ARTICLE_HEADING_TAGS[Math.min(section.heading.level, 6)] : undefined;

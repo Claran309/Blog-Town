@@ -1,102 +1,85 @@
-import { analyticsConfig } from '../config/analytics';
+import { siteConfig } from '../config/site';
+import { isSiteOrigin } from './site-origin';
 
-export type ViewSnapshot = {
-  /** False when the counter is not configured or the request failed. */
-  enabled: boolean;
-  views: Record<string, number>;
-  totals?: { pageviews: number; visitors: number };
-};
+export type ViewSnapshot = { readers: number; totals: { pageviews: number; visitors: number } };
+const storagePrefix = 'town:views:dusays:';
+const identityKey = `${storagePrefix}identity`;
+const cache = new Map<string, ViewSnapshot>();
+let identity: string | undefined;
+let visitor: string | undefined;
+let direct = false;
+let latest: { path: string; promise: Promise<ViewSnapshot | undefined> } | undefined;
 
-const EMPTY: ViewSnapshot = { enabled: false, views: {} };
-const REQUEST_TIMEOUT = 4000;
-const CACHE_TTL = 60 * 1000;
-const cache = new Map<string, { at: number; value: number }>();
+export const viewsEnabled = () => typeof window !== 'undefined'
+  && isSiteOrigin(window.location.origin);
 
-/** Production hostnames only: preview deployments must not pollute the count. */
-export const viewsEnabled = () =>
-  typeof window !== 'undefined' && (analyticsConfig.allowedHosts as readonly string[]).includes(window.location.hostname);
+function validSnapshot(value: unknown): value is ViewSnapshot {
+  const snapshot = value as ViewSnapshot | undefined;
+  return [snapshot?.readers, snapshot?.totals?.pageviews, snapshot?.totals?.visitors]
+    .every(count => Number.isSafeInteger(count) && count! >= 0);
+}
 
-const read = async (paths: string[]): Promise<ViewSnapshot> => {
-  if (!paths.length) return { enabled: true, views: {} };
+export function getCachedView(path: string): ViewSnapshot | undefined {
+  if (!viewsEnabled()) return;
+  if (cache.has(path)) return cache.get(path);
+  try {
+    const snapshot = JSON.parse(window.sessionStorage.getItem(`${storagePrefix}${path}`) || 'null');
+    if (validSnapshot(snapshot)) { cache.set(path, snapshot); return snapshot; }
+  } catch { /* A missing or invalid cache must not block a fresh request. */ }
+}
+
+async function requestView(path: string, method: 'POST' | 'GET'): Promise<ViewSnapshot | undefined> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+  const timeout = setTimeout(() => controller.abort(), method === 'POST' ? 6000 : 4500);
   try {
-    const response = await fetch(`/api/views?paths=${encodeURIComponent(paths.join(','))}`, {
+    try { identity ||= window.localStorage.getItem(identityKey) || undefined; } catch { /* Private browsing may block storage. */ }
+    try { visitor ||= window.localStorage.getItem(`${storagePrefix}visitor`) || undefined; } catch { /* Storage is optional. */ }
+    if (!visitor) {
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+      visitor = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+        .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    }
+    try { window.localStorage.setItem(`${storagePrefix}visitor`, visitor); } catch { /* Keep the visitor in memory. */ }
+    const headers: Record<string, string> = direct
+      ? { 'x-bsz-referer': new URL(path, siteConfig.siteUrl).href }
+      : { 'x-town-visitor': visitor };
+    if (identity) headers.Authorization = `Bearer ${identity}`;
+    const response = await fetch(direct ? 'https://bsz.dusays.com/api' : `/api/views?path=${encodeURIComponent(path)}`, {
+      method, headers, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
     });
-    if (!response.ok) return EMPTY;
-    const payload = (await response.json()) as Partial<ViewSnapshot>;
-    if (!payload || payload.enabled === false) return EMPTY;
-    return { enabled: true, views: payload.views ?? {} };
-  } catch {
-    return EMPTY;
-  } finally {
-    window.clearTimeout(timer);
-  }
-};
+    // Static hosts without the optional Vercel function retain direct counting.
+    if (!direct && (response.status === 404 || response.status === 405)) {
+      direct = true;
+      return requestView(path, method);
+    }
+    if (!response.ok) return;
+    const value = await response.json();
+    const counts = value?.data;
+    const snapshot = { readers: counts?.page_uv, totals: { pageviews: counts?.site_pv, visitors: counts?.site_uv } };
+    if (value?.success !== true || !validSnapshot(snapshot)) return;
+    identity = response.headers.get('Set-Bsz-Identity') || identity;
+    if (identity) try { window.localStorage.setItem(identityKey, identity); } catch { /* Keep the identity in memory when storage is unavailable. */ }
+    cache.set(path, snapshot);
+    try { window.sessionStorage.setItem(`${storagePrefix}${path}`, JSON.stringify(snapshot)); } catch { /* The in-memory cache still works. */ }
+    return snapshot;
+  } catch { /* Counting must never interrupt reading. */ }
+  finally { clearTimeout(timeout); }
+}
 
-/**
- * Records one read for `path`. The server dedupes within a 30 minute window,
- * so calling this on every article open is safe and does not inflate counts.
- * Returns the updated total, or undefined when counting is unavailable.
- */
-export const recordView = async (path: string): Promise<number | undefined> => {
-  if (!viewsEnabled()) return undefined;
-  try {
-    const response = await fetch('/api/views', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    if (!response.ok) return undefined;
-    const payload = (await response.json()) as { enabled?: boolean; views?: number };
-    if (!payload?.enabled || typeof payload.views !== 'number') return undefined;
-    cache.set(path, { at: Date.now(), value: payload.views });
-    return payload.views;
-  } catch {
-    return undefined;
-  }
-};
+export function recordView(path: string): Promise<ViewSnapshot | undefined> {
+  if (!viewsEnabled() || window.location.pathname !== path) return Promise.resolve(undefined);
+  if (latest?.path === path) return latest.promise;
+  // Each page counts independently; the signed token or browser ID identifies its visitor.
+  const promise = requestView(path, 'POST').then(snapshot => snapshot ?? requestView(path, 'GET'));
+  latest = { path, promise };
+  // A timed-out POST may already have counted: retry only the read-only GET.
+  void promise.then(snapshot => { if (!snapshot && latest?.promise === promise) latest = undefined; });
+  return promise;
+}
 
-/** Batched read used by list surfaces (About stats, archive rows). */
-export const readViews = async (paths: string[]): Promise<ViewSnapshot> => {
-  if (!viewsEnabled() || !paths.length) return EMPTY;
-  const now = Date.now();
-  const fresh: Record<string, number> = {};
-  const stale: string[] = [];
-  for (const path of paths) {
-    const hit = cache.get(path);
-    if (hit && now - hit.at < CACHE_TTL) fresh[path] = hit.value;
-    else stale.push(path);
-  }
-  if (!stale.length) return { enabled: true, views: fresh };
-  const snapshot = await read(stale);
-  if (snapshot.enabled) {
-    for (const [path, value] of Object.entries(snapshot.views)) cache.set(path, { at: now, value });
-  }
-  return { enabled: snapshot.enabled, views: { ...fresh, ...snapshot.views } };
-};
-
-/** Site-wide accumulated traffic for the About stat card. */
-export const readSiteTotals = async (): Promise<{ pageviews: number; visitors: number } | undefined> => {
-  if (!viewsEnabled()) return undefined;
-  try {
-    const response = await fetch('/api/views?totals=1', { headers: { Accept: 'application/json' } });
-    if (!response.ok) return undefined;
-    const payload = (await response.json()) as { enabled?: boolean; totals?: { pageviews: number; visitors: number } };
-    if (!payload?.enabled || !payload.totals) return undefined;
-    return payload.totals;
-  } catch {
-    return undefined;
-  }
-};
-
-export const articlePath = (postId: string) => `/posts/${encodeURIComponent(postId)}/`;
-
-export const formatViews = (value: number | undefined) => {
-  if (value === undefined) return '—';
-  if (value < 1000) return String(value);
-  if (value < 10000) return `${(value / 1000).toFixed(1)}k`;
-  return `${Math.round(value / 1000)}k`;
-};
+export function refreshView(path: string): Promise<ViewSnapshot | undefined> {
+  if (!viewsEnabled() || window.location.pathname !== path) return Promise.resolve(undefined);
+  return requestView(path, 'GET');
+}

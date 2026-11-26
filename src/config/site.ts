@@ -24,17 +24,8 @@ interface SiteConfig {
   logo: string;
   language: string;
   townSeed: string;
-  /**
-   * How short notes appear in the town.
-   * - `district`: one notice board per note, laid out as its own block.
-   * - `single`: one civic board beside the windmill that opens the diary page.
-   */
-  diaryLayout: 'district' | 'single';
-  /**
-   * First day the blog went live, inherited from the classic site so the
-   * "running for N days" figure does not reset on the new domain.
-   */
-  launchDate: string;
+  /** Optional actual launch date (YYYY-MM-DD); otherwise days are measured from the first post. */
+  launchDate?: string;
   profile: {
     name: string;
     avatar: string;

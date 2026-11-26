@@ -1,3 +1,4 @@
+import { inTownOutline } from './town-outline';
 
 export type RegionKind = 'road' | 'river' | 'forest' | 'landmark' | 'buildable';
 export type Point = { x: number; z: number };
@@ -66,114 +67,62 @@ export interface TownEntity {
   rotation?: number;
 }
 
-export type TownFeatureKind = 'about';
-
-export interface TownFeature {
+export interface TownFeature extends Point {
   id: string;
-  kind: TownFeatureKind;
-  x: number;
-  z: number;
+  kind: 'about';
   width: number;
   depth: number;
-  /** Yaw in radians so a landmark can face the diorama camera. */
-  rotation?: number;
   title: string;
   summary: string;
   href: string;
 }
-
-/**
- * A friend's house in the outlying hamlet. Huts are laid out on an arc east of
- * the town core so the settlement reads as a separate neighbourhood instead of
- * another row of article buildings.
- */
-export interface TownFriendHut {
-  /** Matches FriendLink.id in the site config. */
+export interface TownFriendHut extends Point {
   id: string;
-  x: number;
-  z: number;
   width: number;
   depth: number;
   rotation: number;
   accent: number;
 }
-
 export interface TownHamlet {
-  id: string;
-  kind: 'friends';
-  x: number;
-  z: number;
+  center: Point;
   radius: number;
   huts: TownFriendHut[];
-  /** Dirt track from the town's east side into the hamlet green. */
   path: Point[];
-  /** Rectangular reservation that keeps article lots and props out of the hamlet. */
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
+const createTownHamlet = (friends: { id: string }[]): TownHamlet | undefined => {
+  if (!friends.length) return;
+  const center = { x: 22, z: -13 };
+  const entrance = Math.atan2(-center.z, -center.x);
+  const slots: Array<Point & { radius: number; rotation: number }> = [];
+  // Fill the far arc first, leaving the green and empty lots for future friends.
+  for (let radius = 9.6; radius <= 16.1; radius += 3.2) {
+    const count = Math.floor(Math.PI * 2 * radius / 3);
+    for (let index = 0; index < count; index++) {
+      const offset = index === 0 ? 0 : Math.ceil(index / 2) * (index % 2 ? -1 : 1);
+      const angle = entrance + Math.PI + offset * Math.PI * 2 / count;
+      const entranceDistance = Math.abs(Math.atan2(Math.sin(angle - entrance), Math.cos(angle - entrance)));
+      if (entranceDistance < Math.PI / 6) continue;
+      const x = center.x + Math.cos(angle) * radius, z = center.z + Math.sin(angle) * radius;
+      const footprint = { x, z, width: 2.8, depth: 2.8 };
+      if ([-1, 1].some(dx => [-1, 1].some(dz => !inTownOutline({ x: x + dx * 1.4, z: z + dz * 1.4 })))) continue;
+      if ([river, ...roads].some(region => intersectsRegion(footprint, region))) continue;
+      slots.push({ x, z, radius, rotation: Math.atan2(center.x - x, center.z - z) });
+    }
+  }
+  if (friends.length > slots.length) throw new Error(`The friend hamlet's ${slots.length} terrain-safe lots are full; extend its reserved area before adding more friends.`);
+  const huts = friends.map((friend, index) => ({ ...slots[index], id: friend.id, width: 1.44, depth: 1.08, accent: index % 5 }));
+  const radius = Math.max(9.6, ...huts.map(hut => hut.radius));
+  const ring = Array.from({ length: 49 }, (_, index) => {
+    const angle = entrance + index * Math.PI / 24;
+    return { x: center.x + Math.cos(angle) * 8.3, z: center.z + Math.sin(angle) * 8.3 };
+  });
+  return { center, radius, huts, path: [...ring, { x: 11.5, z: -6.8 }, { x: 9.2, z: 1.6 }] };
+};
 
-/**
- * One notice board in the diary district. Each short note gets its own board,
- * mirroring how every article gets its own building: the town stays readable
- * as "one place, one entry" instead of hiding all notes behind a single prop.
- */
-export interface TownDiaryBoard {
-  /** Matches DiaryEntry.id. */
-  id: string;
-  x: number;
-  z: number;
-  width: number;
-  depth: number;
-  rotation: number;
-  /** Lean in radians; older boards lean, archived ones lean furthest. */
-  tilt: number;
-  /** Stable accent index so a board keeps its colour across builds. */
-  accent: number;
-  /**
-   * Which piece of street furniture this board uses. Varying the silhouette
-   * keeps a district of nine boards from looking like a row of identical
-   * official notices.
-   */
-  form: 'board' | 'cork' | 'chalk' | 'awning';
-  /** How weathered the board is; drives geometry, not just colour. */
-  state: 'new' | 'mid' | 'old' | 'archived';
-}
-
-/** A brick digit marker that divides the diary lane by month. */
-export interface TownDiaryMonthMarker {
-  /** YYYY-MM key. */
-  key: string;
-  /** Month number, 1-12. */
-  month: number;
-  x: number;
-  z: number;
-  rotation: number;
-}
-
-export interface TownDiaryDistrict {
-  id: string;
-  kind: 'diary';
-  x: number;
-  z: number;
-  boards: TownDiaryBoard[];
-  /** Notes that no longer fit on the lane, filed at its far end. */
-  archived: TownDiaryBoard[];
-  /** Month markers standing between the two board rows. */
-  months: TownDiaryMonthMarker[];
-  /** The single civic board used by the compact layout. */
-  singleBoard: TownDiaryBoard;
-  /** Dirt lane that connects the quarter to the town. */
-  path: Point[];
-  /** Bounds that keep article lots and props out of the district. */
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-}
-
-/**
- * How the diary appears in the town. `district` gives every note its own board;
- * `single` keeps one civic notice board beside the windmill that opens the
- * diary page. Both are supported so the layout can be switched without
- * rewriting the scene.
- */
-export type DiaryLayoutMode = 'district' | 'single';
+export const townFeatures: TownFeature[] = [{
+  id: 'about', kind: 'about', x: 0, z: 0, width: 2.24, depth: 2,
+  title: '关于', summary: '关于作者，以及这座积木小镇。', href: '/about/',
+}];
 
 export interface TownLayout {
   seed: string;
@@ -182,12 +131,8 @@ export interface TownLayout {
   plots: TownPlot[];
   /** All collision-reserved article lots, including currently empty lots. */
   reservedPlots: TownPlot[];
-  /** Non-article landmarks such as About or future civic buildings. */
-  features: TownFeature[];
-  /** Outlying friend hamlet, when the site has friend links. */
+  features?: TownFeature[];
   hamlet?: TownHamlet;
-  /** Diary notice-board district, when the site has short notes. */
-  diary?: TownDiaryDistrict;
   center: Point;
 }
 
@@ -910,25 +855,13 @@ function prepareLots(seed: string) {
   return { candidates, ringCapacity, plotWidth, plotDepth };
 }
 
-/**
- * Landmarks are authored, not allocated, so they must never be pushed onto an
- * existing article building. This uses a tighter clearance than BUILDING_GAP:
- * article lots keep a generous margin for readability, while a civic prop such
- * as a notice board only needs to clear the wall itself.
- */
-const LANDMARK_CLEARANCE = 0.24;
-const collidesWithLandmark = (
-  plot: { x: number; z: number; width: number; depth: number },
-  landmark: { x: number; z: number; width: number; depth: number },
-) => Math.abs(plot.x - landmark.x) < (plot.width + landmark.width) / 2 + LANDMARK_CLEARANCE
-  && Math.abs(plot.z - landmark.z) < (plot.depth + landmark.depth) / 2 + LANDMARK_CLEARANCE;
-
-export const createTownLayout = (
-  seed = 'river-bend-demo-v2',
-  posts: LayoutPost[] = [],
-  friends: LayoutFriend[] = [],
-  diary: LayoutDiaryEntry[] = [],
-): TownLayout => {
+export const createTownLayout = (seed = 'river-bend-demo-v2', posts: LayoutPost[] = [], friends: { id: string }[] = []): TownLayout => {
+  const hamlet = createTownHamlet(friends);
+  const accessRegion: WorldRegion | undefined = hamlet ? { id: 'hamlet-access', kind: 'road', polygon: corridorPolygon(hamlet.path.slice(-3), .95) } : undefined;
+  const inHamlet = (plot: { x: number; z: number; width: number; depth: number }) => hamlet && Math.hypot(
+    Math.max(0, Math.abs(plot.x - hamlet.center.x) - plot.width / 2),
+    Math.max(0, Math.abs(plot.z - hamlet.center.z) - plot.depth / 2),
+  ) < hamlet.radius + 1.6 || !!accessRegion && intersectsRegion(plot, accessRegion);
   const groups = groupPosts(posts);
   const hamlet = createTownHamlet(friends.map((friend) => friend.id));
   const presets = stableArticlePlots[seed] ?? {};
@@ -947,7 +880,9 @@ export const createTownLayout = (
   if (!preparedLots || preparedSeed !== seed) {
     preparedLots = prepareLots(seed); preparedSeed = seed;
   }
-  const { candidates, ringCapacity, plotWidth, plotDepth } = preparedLots;
+  const { candidates: preparedCandidates, ringCapacity, plotWidth, plotDepth } = preparedLots;
+  // Reserve the whole courtyard before assigning any article, including empty lots.
+  const candidates = hamlet ? preparedCandidates.filter(({ slot }) => !inHamlet({ ...slot, width: plotWidth, depth: plotDepth })) : preparedCandidates;
 
   let unlockedRing = 0;
   const ringOccupied = new Map<number, number>();
@@ -1007,26 +942,5 @@ export const createTownLayout = (
       seedIndex: reservedPlots.length,
     });
   }
-
-  // A landmark that lands on an article building would silently delete a
-  // readable building from the town, so fail the build instead of shipping it.
-  for (const plot of plots) {
-    for (const feature of townFeatures) {
-      if (collidesWithLandmark(plot, feature)) {
-        throw new Error(`Landmark "${feature.id}" collides with article building "${plot.postId}" at (${plot.x}, ${plot.z}).`);
-      }
-    }
-    for (const hut of hamlet?.huts ?? []) {
-      if (collidesWithLandmark(plot, hut)) {
-        throw new Error(`Friend hut "${hut.id}" collides with article building "${plot.postId}" at (${plot.x}, ${plot.z}).`);
-      }
-    }
-    for (const board of diaryDistrict?.boards ?? []) {
-      if (collidesWithLandmark(plot, board)) {
-        throw new Error(`Diary board "${board.id}" collides with article building "${plot.postId}" at (${plot.x}, ${plot.z}).`);
-      }
-    }
-  }
-
-  return { seed, regions: worldRegions, entities: townEntities, plots, reservedPlots, features: townFeatures, hamlet, diary: diaryDistrict, center: { x: 0, z: 0 } };
+  return { seed, regions: worldRegions, entities: townEntities.filter(entity => !inHamlet(entity)), plots, reservedPlots, features: townFeatures, hamlet, center: { x: 0, z: 0 } };
 };

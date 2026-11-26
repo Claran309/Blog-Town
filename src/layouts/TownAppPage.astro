@@ -12,23 +12,18 @@ import '../styles/markdown.css';
 interface Props {
   posts: TownPostSummary[];
   layout?: TownLayout;
-  initialSurface: 'town' | 'archive' | 'article' | 'about' | 'diary';
+  initialSurface: 'town' | 'archive' | 'article' | 'about';
   initialPostId?: string;
   initialPostContent?: ArticleSection[];
 }
 
 const { posts, layout, initialSurface, initialPostId, initialPostContent } = Astro.props;
 const selectedPost = initialPostId ? posts.find((post) => post.id === initialPostId) : undefined;
-const pageTitle = selectedPost
-  ? `${selectedPost.title} · ${siteConfig.title}`
-  : initialSurface === 'archive' ? `全部文章 · ${siteConfig.title}`
-    : initialSurface === 'diary' ? `短日记 · ${siteConfig.title}`
-      : initialSurface === 'about' ? `关于我 · ${siteConfig.title}`
-        : siteConfig.title;
+const pageTitle = selectedPost ? `${selectedPost.title} · ${siteConfig.title}` : initialSurface === 'archive' ? `全部文章 · ${siteConfig.title}` : initialSurface === 'about' ? `关于 · ${siteConfig.title}` : siteConfig.title;
 const description = selectedPost?.description ?? siteConfig.description;
 const canonical = selectedPost
   ? new URL(`/posts/${encodeURIComponent(selectedPost.id)}/`, siteConfig.siteUrl)
-  : new URL(initialSurface === 'archive' ? '/posts/' : initialSurface === 'diary' ? '/diary/' : initialSurface === 'about' ? '/about/' : '/', siteConfig.siteUrl);
+  : new URL(initialSurface === 'archive' ? '/posts/' : initialSurface === 'about' ? '/about/' : '/', siteConfig.siteUrl);
 const cover = selectedPost?.cover ? new URL(selectedPost.cover, siteConfig.siteUrl) : new URL(siteConfig.logo, siteConfig.siteUrl);
 const jsonLdText = JSON.stringify(buildPageJsonLd(selectedPost)).replace(/</g, '\\u003c');
 ---
@@ -43,6 +38,16 @@ const jsonLdText = JSON.stringify(buildPageJsonLd(selectedPost)).replace(/</g, '
       document.documentElement.classList.toggle('mode-night', dark);
       document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
       document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0b1220' : '#ffffff');
+      let entered = false;
+      try { entered = sessionStorage.getItem('town:entered') === 'true'; } catch {}
+      // Each full town load may fetch new assets; in-app navigation stays direct.
+      if (document.documentElement.dataset.initialSurface === 'town' || !entered) {
+        document.documentElement.classList.add('has-site-entry');
+        window.setTimeout(() => {
+          document.documentElement.classList.remove('has-site-entry');
+          document.querySelector('.app-shell')?.removeAttribute('inert');
+        }, 15000);
+      }
     </script>
     {analyticsConfig.enabled && <script is:inline define:vars={{ gtmId: analyticsConfig.gtmId, clarityId: analyticsConfig.clarityId, allowedHosts: analyticsConfig.allowedHosts }}>
       window.dataLayer = window.dataLayer || [];
@@ -112,7 +117,13 @@ const jsonLdText = JSON.stringify(buildPageJsonLd(selectedPost)).replace(/</g, '
     </script>
   </head>
   <body>
-    {analyticsConfig.enabled && <noscript><iframe src={`https://www.googletagmanager.com/ns.html?id=${analyticsConfig.gtmId}`} height="0" width="0" style="display:none;visibility:hidden" title="Google Tag Manager" /></noscript>}
+    <div class="site-entry" role="status" aria-label={`正在进入${siteConfig.title}`}>
+      <div class="site-entry-ground" aria-hidden="true"></div>
+      <svg class="site-entry-veil" aria-hidden="true"><path fill-rule="evenodd"></path></svg>
+      <div class="site-entry-passage" aria-hidden="true"></div>
+      <div class="site-entry-still" aria-hidden="true"><i></i></div>
+      <div class="site-entry-caption" aria-hidden="true"><span>{siteConfig.title}</span><em>{siteConfig.tagline}</em></div>
+    </div>
     <TownBlogApp client:load posts={posts} layout={layout} initialSurface={initialSurface} initialPostId={initialPostId} initialPostContent={initialPostContent} />
   </body>
 </html>
