@@ -49,14 +49,14 @@ export const siteConfig: SiteConfig = {
   description: 'Claran 的个人博客，记录后端、Agent 与计算机基础。',
   siteUrl: 'https://www.claran-blog.work/',
   classicUrl: 'https://classic.claran-blog.work/',
-  logo: '/assets/profile/logo.webp',
+  logo: '/assets/profile/logo.webp?v=20261126',
   language: 'zh-CN', // 必填：HTML lang 值，例如 zh-CN、en-US。
   townSeed: 'claran-town-v1',
   diaryLayout: 'district',
   launchDate: '2025-10-12',
   profile: {
     name: 'Claran',
-    avatar: '/assets/profile/avatar.webp',
+    avatar: '/assets/profile/avatar.webp?v=20261126',
     headline: '即使愚蠢如我，明天也会到来',
     bio: '一个在写 Go、后端与 Agent 的学生。',
     links: [
