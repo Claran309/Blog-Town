@@ -24,7 +24,16 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const terrainStuds = mobile ? 3 : 2;
   const roads = Object.entries(roadCenterlines).map(([key, path]) => ({ near: createPathProximity(samplePath(extendTownPath(path, key === 'main'), 12)), width: roadWidths[key as keyof typeof roadWidths] }));
   const nearRiver = createPathProximity(samplePath(extendTownPath(riverCenterline), 12));
-  const reserved = [...(layout.reservedPlots ?? layout.plots), ...(layout.features ?? []), ...(layout.hamlet?.huts.map(hut => ({ ...hut, width: 2.6, depth: 2.6 })) ?? [])];
+  const diary = layout.diary;
+  const reserved = [
+    ...(layout.reservedPlots ?? layout.plots),
+    ...(layout.features ?? []),
+    ...(layout.hamlet?.huts.map(hut => ({ ...hut, width: 2.6, depth: 2.6 })) ?? []),
+    ...(diary ? [...diary.boards, ...diary.archived, diary.singleBoard] : []),
+  ];
+  const inDiaryGreen = (p: Point, clearance = 0) => !!diary
+    && p.x > diary.bounds.minX - clearance && p.x < diary.bounds.maxX + clearance
+    && p.z > diary.bounds.minZ - clearance && p.z < diary.bounds.maxZ + clearance;
   const nearHamlet = layout.hamlet ? createPathProximity(samplePath(layout.hamlet.path, 12)) : undefined;
   const access = layout.plots.map(plot=>createPathProximity(makeThiefArrivalRoute(plot,townTravelRoutes,samplePath,layout.plots)));
   const isRoad = (p: Point, clearance = 0) => access.some(near=>near(p,0.30+clearance))||roads.some(r => r.near(p,r.width / 2 + clearance)) || !!nearHamlet?.(p, .65 + clearance) || Math.hypot(p.x,p.z) < townCenterRoundaboutRadius + clearance;
@@ -62,21 +71,11 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
       if (!mobile && rand()<0.16) terrain.box(x,0.008,z,S*1.4,0.024,S*0.13,'#abdadd');
     } else if (road) {
       const cobbles = [C.roadLight,C.road,C.sand];
-      // Hamlet lane is packed earth, not the town's cobbles.
-      const lane = inHamletLane(p);
-      const palette = lane ? [C.tan, C.sand, C.brown] : cobbles;
-      if (mobile) paving.brick(x,0.01,z,terrainStuds,terrainStuds,palette[Math.floor(rand()*palette.length)],H/3,false);
-      else for (const dx of [-S/2,S/2]) for (const dz of [-S/2,S/2]) paving.brick(x+dx,0.01,z+dz,1,1,palette[Math.floor(rand()*palette.length)],H/3,false);
+      if (mobile) paving.brick(x,0.01,z,terrainStuds,terrainStuds,cobbles[Math.floor(rand()*cobbles.length)],H/3,false);
+      else for (const dx of [-S/2,S/2]) for (const dz of [-S/2,S/2]) paving.brick(x+dx,0.01,z+dz,1,1,cobbles[Math.floor(rand()*cobbles.length)],H/3,false);
     } else if (diary && inDiaryGreen(p)) {
-      // The diary green is a civic square: plain ground, no scattered props,
-      // so the notice boards read as the only thing worth looking at.
       groundTiles.push(p);
       terrain.brick(x,0.0,z,terrainStuds,terrainStuds,rand()<0.14?C.moss:C.green,H/3,false);
-    } else if (hamlet && inHamletGreen(p)) {
-      // The hamlet green stays intentionally plain: fewer props, no paving,
-      // so the settlement reads as a quiet field rather than town extension.
-      groundTiles.push(p);
-      terrain.brick(x,0.0,z,terrainStuds,terrainStuds,rand()<0.16?C.moss:C.green,H/3,false);
     } else {
       groundTiles.push(p);
       const nearShore = isWater(p,0.55);
@@ -122,15 +121,13 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   }
   const fountainMeshes=fountain.flush('fountain');
   // Benches, flower beds and lamps live outside the walking ring.
-  if (!centerFeature) {
-    for(const side of [-1,1]) {
-      kit.box(side*1.30,0.30,0,0.25,0.10,0.9,C.brown);
-      snowSurfaces.add({ x:side*1.3,y:0.35,z:0,width:0.25,depth:0.9 });
-      kit.box(side*1.43,0.45,0,0.08,0.36,0.9,C.brown);
-      for(const z of [-0.32,0.32]) kit.box(side*1.3,0.19,z,0.12,0.25,0.12,C.black);
-    }
+  for(const side of [-1,1]) {
+    kit.box(side*1.30,0.30,0,0.25,0.10,0.9,C.brown);
+    snowSurfaces.add({ x:side*1.3,y:0.35,z:0,width:0.25,depth:0.9 });
+    kit.box(side*1.43,0.45,0,0.08,0.36,0.9,C.brown);
+    for(const z of [-0.32,0.32]) kit.box(side*1.3,0.19,z,0.12,0.25,0.12,C.black);
   }
-  const lampPositions=[{x:-2.65,z:0.8},{x:2.6,z:-0.8},{x:-6.0,z:-1.1},{x:5.8,z:2.8}].filter(p=>(!centerFeature||Math.hypot(p.x,p.z)>3.2)&&!inHouse(p,0.45)&&!isRoad(p,0.12));
+  const lampPositions=[{x:-2.65,z:0.8},{x:2.6,z:-0.8},{x:-6.0,z:-1.1},{x:5.8,z:2.8}].filter(p=>!inHouse(p,0.45)&&!isRoad(p,0.12));
   const lamps: ReturnType<BrickKit['flush']>=[];
   for(const p of lampPositions) {
     kit.cylinder(p.x,0.18,p.z,0.26,0.2,C.black);
@@ -148,8 +145,7 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const canPlaceDecor = (p: Point, radius: number, gap = 0.18) =>
     !isRoad(p, radius + 0.18) && !isWater(p, radius + 0.12) && !inHouse(p, radius + 0.10)
     && !inEntity(p, radius + 0.08) && Math.hypot(p.x,p.z)>3.2
-    && !inHamletGreen(p, radius + 0.2)
-    && !inDiaryGreen(p, radius + 0.2)
+    && !(diary && inDiaryGreen(p, radius + 0.20))
     && !decor.some(t=>Math.hypot(t.x-p.x,t.z-p.z)<t.radius+radius+gap);
   function tree(x:number,z:number,size:number,autumn:boolean) {
     kit.anchor = foliage.anchor = { x,z };
@@ -235,24 +231,6 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   // Empty article lots are collision-only reservations. They intentionally
   // use the same ground as the rest of the diorama and receive no special
   // overlay, so trees and small props can naturally sit between them.
-  // Hamlet edge markers: short white posts trace the green so the settlement
-  // reads as its own plot without adding a solid fence the camera must cross.
-  // Both satellite quarters get the same low white boundary posts, so the town
-  // reads as a settlement with outlying places rather than one blob.
-  for (const quarter of [hamlet].filter((value): value is NonNullable<typeof value> => Boolean(value))) {
-    const postCount = 26;
-    for (let index = 0; index < postCount; index += 1) {
-      const angle = (index / postCount) * Math.PI * 2;
-      const x = quarter.x + Math.cos(angle) * (quarter.radius + 0.55);
-      const z = quarter.z + Math.sin(angle) * (quarter.radius + 0.55);
-      if (x < BOARD.minX + 0.8 || x > BOARD.maxX - 0.8 || z < BOARD.minZ + 0.8 || z > BOARD.maxZ - 0.8) continue;
-      if (inHouse({ x, z }, 0.12) || isWater({ x, z }, 0.1)) continue;
-      kit.brick(x, 0.08, z, 1, 1, C.ivory, H / 3, false);
-      kit.box(x, 0.40, z, 0.075, 0.52, 0.075, C.ivory);
-      kit.cylinder(x, 0.68, z, 0.12, 0.06, C.ivory);
-      snowSurfaces.add({ x, y: 0.71, z, width: 0.14, depth: 0.14 });
-    }
-  }
   const groundMeshes=terrain.flush('terrain'), shoreMeshes=shore.flush('shore'), roadMeshes=paving.flush('road');
   const riverMeshes=water.flush('water'), foliageMeshes=foliage.flush('foliage');
   const terrainMeshes=[...foundation.flush('foundation'),...groundMeshes,...shoreMeshes,...roadMeshes,...riverMeshes];

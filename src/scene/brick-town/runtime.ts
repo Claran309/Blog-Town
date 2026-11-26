@@ -15,6 +15,7 @@ import '@babylonjs/core/Culling/ray.js';
 import type { PickingInfo } from '@babylonjs/core/Collisions/pickingInfo.js';
 import { BOARD, buildWorld, randomFor } from './world';
 import { buildFeature, buildFriendHut } from './features';
+import { buildDiaryBoard, buildDiaryMonthMarker } from './diary';
 import { buildHouse, FLOOR_HEIGHT, GROUND_Y } from './buildings';
 import { buildMinifig, poseMinifig } from './minifig';
 import { addNightVisitor, createLife, greetCitizen, tickLife } from './life';
@@ -29,10 +30,10 @@ import type { TownLayout } from '../../data/town-layout';
 import { clampToTownTerrain, townTerrainBounds } from '../../data/town-outline';
 import type { TownCameraPose, TownSceneProps, TownTarget } from './types';
 import { targetVisualState, stepGlass, targetKey, type TownInteractiveBuilding, type TownInteractiveTarget } from './interaction';
-import { ARTICLE_FOCUS_MS, clampToPanBounds, getArticleFocusPose, getCameraPanBounds, getDragPanDelta } from './view';
+import { ARTICLE_FOCUS_MS, ARTICLE_FOCUS_ZOOM, clampToPanBounds, getArticleFocusPose, getCameraPanBounds, getDragPanDelta } from './view';
 import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, townEdgeState, worldEdgeVisibility } from './edge-reveal';
 
-export type SceneState = Pick<TownSceneProps,'target'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'>;
+export type SceneState = Pick<TownSceneProps,'target'|'diaryMode'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'>;
 export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onTownExplored'> & {
   onResolveNewPostAnchors?: (frame: PostNoticeFrame) => void;
 };
@@ -132,16 +133,25 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const features=(layout.features??[]).map(feature=>buildFeature(scene,feature,mobile));
   const rotorMeshes=new Set(features.flatMap(model=>model.rotor.getChildMeshes()));
   const huts=(layout.hamlet?.huts??[]).map(hut=>buildFriendHut(scene,hut,mobile));
+  const diaryDistrictBoards=(layout.diary?[...layout.diary.boards,...layout.diary.archived]:[]).map(board=>buildDiaryBoard(scene,board,mobile));
+  const diarySingleBoards=(layout.diary?[layout.diary.singleBoard]:[]).map(board=>buildDiaryBoard(scene,board,mobile));
+  const diaryMonths=(layout.diary?.months??[]).map(marker=>buildDiaryMonthMarker(scene,marker,mobile));
+  const diaryPlaces=[
+    ...diaryDistrictBoards.map(model=>({id:model.board.id,x:model.board.x,z:model.board.z,width:model.board.width,depth:model.board.depth,anchorY:model.anchorY,meshes:model.meshes,mode:'district' as const})),
+    ...diarySingleBoards.map(model=>({id:model.board.id,x:model.board.x,z:model.board.z,width:model.board.width,depth:model.board.depth,anchorY:model.anchorY,meshes:model.meshes,mode:'single' as const})),
+  ];
+  const diaryMeshes=[...diaryDistrictBoards.flatMap(model=>model.meshes),...diarySingleBoards.flatMap(model=>model.meshes),...diaryMonths.flatMap(model=>model.meshes)];
   const places=[
     ...features.map(model=>({...model.feature,anchorY:model.anchorY,meshes:model.meshes})),
     ...huts.map(model=>({...model.hut,id:`friend:${model.hut.id}`,anchorY:model.anchorY,meshes:model.meshes})),
   ];
-  const placeMeshes=places.flatMap(place=>place.meshes);
+  const placeMeshes=[...places.flatMap(place=>place.meshes),...diaryMeshes];
   if(edgeState)edgeState.field=new TownEdgeField([
     ...world.decor.map(p=>({x:p.x,z:p.z,width:p.radius*2+.8,depth:p.radius*2+.8})),
     ...layout.entities.map(p=>({...p,width:p.width+.8,depth:p.depth+.8})),
     ...houses.map(h=>({...h.plot,width:h.plot.width+.8,depth:h.plot.depth+.8})),
     ...places.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
+    ...diaryPlaces.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
   ]);
   const postNotices=createPostNoticeProjector(scene,camera,houses);
   const seasons=createSeasonController({scene,world,mobile,seed:layout.seed,surfaces:[...world.snowSurfaces,...houses.flatMap(h=>h.snowSurfaces)]});
@@ -157,9 +167,6 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   let highlights:import('@babylonjs/core/Layers/highlightLayer.js').HighlightLayer|undefined;
   let fxaa:import('@babylonjs/core/PostProcesses/fxaaPostProcess.js').FxaaPostProcess|undefined;
   let effectsReady=false;
-  // The diary builder touches the highlight/glow layers, so it must run after
-  // those handles are declared.
-  buildDiaryFurniture();
   const initVisualEffects=async()=>{
     if(disposed||effectsReady)return;
     const [layers,highlightModule,fxaaModule]=await Promise.all([
@@ -208,6 +215,11 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       focusY:GROUND_Y+place.anchorY*.5,anchorY:()=>GROUND_Y+place.anchorY,
       meshes:place.meshes,
     })),
+    ...diaryPlaces.map(place=>({
+      targets:[{kind:'diary' as const,id:place.id}],x:place.x,z:place.z,
+      focusY:GROUND_Y+place.anchorY*.45,anchorY:()=>GROUND_Y+place.anchorY,
+      meshes:place.meshes,
+    })),
   ];
   const targets:TownInteractiveTarget[]=buildings.flatMap(building=>building.targets.map(target=>({target,building,meshes:[],glass:0,glassTarget:0})));
   const targetByKey=new Map(targets.map(part=>[targetKey(part.target),part]));
@@ -226,6 +238,23 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   registerBuildingMeshes();
   let highlightSignature='';
+  let diaryMode = initial.diaryMode ?? 'district';
+  function applyDiaryMode(mode: 'district' | 'single') {
+    diaryMode = mode;
+    const district = mode === 'district';
+    for (const model of diaryDistrictBoards) for (const mesh of model.meshes) {
+      mesh.setEnabled(district); mesh.isVisible = district; mesh.isPickable = district;
+    }
+    for (const model of diaryMonths) for (const mesh of model.meshes) {
+      mesh.setEnabled(district); mesh.isVisible = district; mesh.isPickable = false;
+    }
+    for (const model of diarySingleBoards) for (const mesh of model.meshes) {
+      mesh.setEnabled(!district); mesh.isVisible = !district; mesh.isPickable = !district;
+    }
+    for (const part of targets) if (part.target.kind === 'diary') part.glassTarget = 0;
+    highlightSignature = '';
+  }
+  applyDiaryMode(diaryMode);
   let state={...initial};let frames=0;let elapsed=0;
   let weatherSlot=Math.floor(Date.now()/900000),rainy=weatherIsPrecipitating(layout.seed,weatherSlot);
   let lightTarget=getTownDaylight(new Date(Date.now()),state.colorMode==='night',rainy);
@@ -288,26 +317,6 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     const nextNight=night>=.5;
     if(nextNight!==townNight){townNight=nextNight;considerNightVisitor();}
   }
-  function applyFeatureFocus(id?: string) {
-    const next=id&&featureById.has(id)?id:'';
-    if(next===featureFocus)return;
-    featureFocus=next;
-    for(const house of houses)for(const mesh of house.meshes)mesh.visibility=next?0.55:1;
-    requestDraw();
-  }
-  // Selecting a neighbour dims the rest of the town so the chosen hut and its
-  // label read clearly, mirroring the existing About-landmark focus treatment.
-  function applyFriendFocus(id?: string) {
-    const next=id&&friendById.has(id)?id:'';
-    if(next===friendFocus)return;
-    friendFocus=next;
-    const dim=!!next;
-    for(const house of houses)for(const mesh of house.meshes)mesh.visibility=dim?0.45:1;
-    for(const feature of features)for(const mesh of feature.meshes)mesh.visibility=dim?0.45:1;
-    for(const hut of friendHuts)if(hut.hut.id!==next)for(const mesh of hut.meshes)mesh.visibility=dim?0.45:1;
-    if(!next)for(const hut of friendHuts)for(const mesh of hut.meshes)mesh.visibility=1;
-    requestDraw();
-  }
   function update(next:SceneState) {
     const seasonChanged=next.season!==state.season;
     const environmentChanged=next.colorMode!==state.colorMode||seasonChanged||next.reducedMotion!==state.reducedMotion;
@@ -317,6 +326,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       for(const mesh of seasons.meshes){glow?.addExcludedMesh(mesh);if(!mesh.metadata.thinInstances)shadows.addShadowCaster(mesh);}
       shadows.getShadowMap()?.resetRefreshCounter();
       registerBuildingMeshes();
+    }
+    if(next.diaryMode && next.diaryMode!==diaryMode){
+      if(flightTarget?.kind==='diary')cancelFocus();
+      applyDiaryMode(next.diaryMode);
     }
     state={...next};if(environmentChanged)lighting();
     if(state.reducedMotion)seasons.tick(0,true);
@@ -338,7 +351,8 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       if(highlights)highlights.isEnabled=hasHighlight;
       highlightSignature=nextHighlightSignature;
     }
-    if(state.target)anchorTarget(state.target);
+    const anchorNow=flightTarget??state.target;
+    if(anchorNow)anchorTarget(anchorNow);
     requestDraw();
   }
   function anchorTarget(target:TownTarget){
@@ -354,9 +368,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const pointers=new Map<number,{x:number;y:number;type:string}>();
   let pinch:{startDistance:number;startZoom:number;moved:boolean}|undefined;
   const distanceBetween=(a:{x:number;y:number},b:{x:number;y:number})=>Math.hypot(a.x-b.x,a.y-b.y);
-  // Declared as a function so the hamlet focus tween can call it before this
-  // point in the module body.
-  function applyZoom(nextZoom:number){
+  const applyZoom=(nextZoom:number)=>{
     const clamped=clampZoom(nextZoom);if(Math.abs(clamped-zoom)<0.0001)return;
     const scale=zoom/clamped;
     const centerX=(camera.orthoLeft!+camera.orthoRight!)/2,centerY=(camera.orthoTop!+camera.orthoBottom!)/2;
@@ -368,7 +380,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     zoom=clamped;clampCameraTarget();requestDraw();
   };
   let flightTarget:TownTarget|undefined;
-  let focusFlight: { from: TownCameraPose; to: Vector3; started:number; onComplete:()=>void; onCancel?:()=>void } | undefined;
+  let focusFlight: { from: TownCameraPose; to: Vector3; started:number; maxZoom:number; onComplete:()=>void; onCancel?:()=>void } | undefined;
   function cancelFocus(){
     const cancel=focusFlight?.onCancel;
     if(focusFlight){delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;}
@@ -376,12 +388,12 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(held)update(state);
     cancel?.();
   }
-  function focusTarget(target:TownTarget,onComplete:()=>void,onCancel?:()=>void){
+  function focusTarget(target:TownTarget,onComplete:()=>void,onCancel?:()=>void,maxZoom=ARTICLE_FOCUS_ZOOM){
     const building=targetByKey.get(targetKey(target))?.building;if(!building)return false;
     if(disposed||!inView||!visible||!firstFramePublished||state.reducedMotion)return false;
     cancelFocus();
     flightTarget=target;
-    focusFlight={from:getCameraPose(),to:new Vector3(building.x,building.focusY,building.z),started:performance.now(),onComplete,onCancel};
+    focusFlight={from:getCameraPose(),to:new Vector3(building.x,building.focusY,building.z),started:performance.now(),maxZoom,onComplete,onCancel};
     canvas.dataset.focusPost=target.id;canvas.dataset.focusProgress='0';
     canvas.dataset.focusDurationMs=String(ARTICLE_FOCUS_MS);
     clearHover();update(state);
@@ -389,6 +401,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   function focusPost(id:string,onComplete:()=>void){return focusTarget({kind:'post',id},onComplete);}
   function focusPlace(id:string,onComplete:()=>void,onCancel?:()=>void){return focusTarget({kind:'place',id},onComplete,onCancel);}
+  function focusDiary(id:string,onComplete:()=>void,onCancel?:()=>void){return focusTarget({kind:'diary',id},onComplete,onCancel,1.55);}
   function pick(event:PointerEvent){
     const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
     // Pick ALL real solid surfaces. Roof/terrain/tree occlusion is respected;
@@ -538,7 +551,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     let completedFocus:(()=>void)|undefined;
     if(focusFlight){
       const age=now-focusFlight.started;
-      const pose=getArticleFocusPose(focusFlight.from,focusFlight.to,age);
+      const pose=getArticleFocusPose(focusFlight.from,focusFlight.to,age,focusFlight.maxZoom);
       applyZoom(pose.zoom);
       camera.target.set(pose.x,pose.y,pose.z);
       canvas.dataset.focusProgress=String(Math.min(1,age/ARTICLE_FOCUS_MS));
@@ -632,7 +645,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const onVisibility=()=>{visible=!document.hidden;syncVisibility();if(!visible&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}};document.addEventListener('visibilitychange',onVisibility);
   engine.runRenderLoop(render);
   return {
-    update,getCameraPose,captureReturnView,focusPost,focusPlace,cancelFocus,
+    update,getCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,
     dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }

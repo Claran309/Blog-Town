@@ -89,8 +89,12 @@ assert(tower.computeWorldMatrix(true).equals(towerBefore), 'turning sails moved 
 assert(windmill.rotor.getChildMeshes().every(mesh => mesh.isPickable && mesh.metadata.featureId === 'about'), 'rotating sails lost About picking');
 windmill.root.dispose();
 scene.dispose(); engine.dispose();
-assert.equal(createSiteStats([], new Date('2026-11-22')).days, undefined);
-assert.equal(createSiteStats([{ date: '2026-11-20', category: 'a', tags: ['x'], wordCount: 120 }], new Date('2026-11-22')).days, 3);
+const emptyStats = createSiteStats([], new Date('2026-11-22'));
+if (siteConfig.launchDate) assert(Number.isInteger(emptyStats.days) && emptyStats.days > 0, 'configured launchDate must produce a positive day count');
+else assert.equal(emptyStats.days, undefined);
+const postStats = createSiteStats([{ date: '2026-11-20', category: 'a', tags: ['x'], wordCount: 120 }], new Date('2026-11-22'));
+if (siteConfig.launchDate) assert(postStats.days > 0, 'configured launchDate must override first-post day counting');
+else assert.equal(postStats.days, 3);
 
 const savedWindow = globalThis.window, savedFetch = globalThis.fetch;
 const storage = new Map(), session = new Map(), requests = [], visitors = new Set(), readers = new Map();

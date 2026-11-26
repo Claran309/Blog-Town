@@ -41,14 +41,14 @@ export type TownPost = TownPostSummary & {
 
 export type SceneAnchor = { x: number; y: number };
 export type TownCameraPose = { x: number; y: number; z: number; zoom: number };
-export type TownTarget = { kind: 'post' | 'place'; id: string };
-
+export type TownTarget = { kind: 'post' | 'place' | 'diary'; id: string };
 
 export type TownSceneProps = {
   posts: TownPostSummary[];
   layout?: TownLayout;
   initialCamera?: TownCameraPose;
   target?: TownTarget;
+  diaryMode?: 'district' | 'single';
   matchingPostIds?: readonly string[];
   newPostIds?: readonly string[];
   guidePostId?: string;

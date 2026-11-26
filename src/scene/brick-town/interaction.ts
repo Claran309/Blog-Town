@@ -23,7 +23,11 @@ export type TownInteractiveTarget = {
 export function targetVisualState(item: TownTarget, target?: TownTarget, matchingPostIds?: ReadonlySet<string>) {
   const direct = Boolean(target && targetKey(item) === targetKey(target));
   const matches = item.kind === 'post' && Boolean(matchingPostIds?.has(item.id));
-  return { direct, matches, glass: Boolean(target || matchingPostIds) && !direct && !matches };
+  // Diary boards are filters, not a place the camera travels into. Hovering one
+  // must not turn the whole town into glass.
+  const glass = item.kind !== 'diary' && target?.kind !== 'diary'
+    && Boolean(target || matchingPostIds) && !direct && !matches;
+  return { direct, matches, glass };
 }
 
 export function stepGlass(current: number, target: number, dt: number, reducedMotion: boolean) {

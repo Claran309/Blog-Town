@@ -6,7 +6,7 @@ import type { mountBrickTown } from '../scene/brick-town/runtime';
 import TownPostNotices from './TownPostNotices';
 import type { PostNoticeFrame } from '../data/town-post-notices';
 export type { TownPost, TownPostSummary, TownPostContent, SceneAnchor } from '../scene/brick-town/types';
-export type TownSceneHandle = Pick<ReturnType<typeof mountBrickTown>, 'getCameraPose' | 'captureReturnView' | 'focusPost' | 'focusPlace' | 'cancelFocus'>;
+export type TownSceneHandle = Pick<ReturnType<typeof mountBrickTown>, 'getCameraPose' | 'captureReturnView' | 'focusPost' | 'focusPlace' | 'focusDiary' | 'cancelFocus'>;
 
 type TownSceneLifecycleProps = TownSceneProps & {
   sceneRef?: RefObject<TownSceneHandle | null>;
@@ -42,7 +42,7 @@ export default function TownScene(props: TownSceneLifecycleProps) {
     }).catch((initializationError) => { if (!cancelled) { console.error('Brick town initialization failed', initializationError); setError(true); latest.current.onInitializationError?.(); } });
     return () => { cancelled = true; if (latest.current.sceneRef) latest.current.sceneRef.current = null; runtimeRef.current?.dispose(); runtimeRef.current = undefined; };
   }, [fallback, props.posts]);
-  useEffect(() => { runtimeRef.current?.update(props); }, [props.season, props.colorMode, props.reducedMotion, props.target, props.matchingPostIds, props.newPostIds, props.guidePostId, ready]);
+  useEffect(() => { runtimeRef.current?.update(props); }, [props.season, props.colorMode, props.reducedMotion, props.target, props.diaryMode, props.matchingPostIds, props.newPostIds, props.guidePostId, ready]);
   return <div className="town-canvas-host brick-town-host" data-testid="town-canvas">
     <canvas ref={canvasRef} aria-label={`${SEASON_PROFILES[props.season].label}季积木小镇：桌面使用鼠标滚轮缩放，手机双指捏合缩放；点击建筑阅读文章，点击友邻小屋访问网站，点击中心风车查看关于；拖动移动地图`} />
     {ready && noticeFrame && <TownPostNotices posts={props.posts} newPostIds={props.newPostIds} frame={noticeFrame} reducedMotion={props.reducedMotion} onOpen={(id) => { latest.current.onTownExplored?.(); latest.current.onSelectTarget({ kind: 'post', id }); }} />}
