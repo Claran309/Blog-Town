@@ -16,6 +16,7 @@ export function randomFor(seed: string) {
 
 export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const kit = new BrickKit(scene), terrain = new ThinBrickKit(scene, 'terrain-ground'), rand = randomFor(layout.seed);
+  const ecologyRand = randomFor(`${layout.seed}:ecology`);
   const shore = new ThinBrickKit(scene, 'terrain-shore'), paving = new ThinBrickKit(scene, 'terrain-road');
   const water = new ThinBrickKit(scene, 'terrain-water'), foliage = new ThinBrickKit(scene, 'foliage', true);
   const treePicking = new BrickKit(scene, undefined, 'foliage');
@@ -23,7 +24,9 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const groundTiles: Point[] = [], waterTiles: Point[] = [], trees: { x: number; z: number; size: number }[] = [];
   const terrainStuds = mobile ? 3 : 2;
   const roads = Object.entries(roadCenterlines).map(([key, path]) => ({ near: createPathProximity(samplePath(extendTownPath(path, key === 'main'), 12)), width: roadWidths[key as keyof typeof roadWidths] }));
-  const nearRiver = createPathProximity(samplePath(extendTownPath(riverCenterline), 12));
+  const riverSamples = samplePath(extendTownPath(riverCenterline), 12);
+  const nearRiver = createPathProximity(riverSamples);
+  const forestRegions = layout.regions.filter(r => r.kind === 'forest');
   const diary = layout.diary;
   const reserved = [
     ...(layout.reservedPlots ?? layout.plots),
@@ -41,6 +44,20 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const inBuiltHouse = (p:Point,clearance=0)=>layout.plots.some(b=>Math.abs(p.x-b.x)<b.width/2+clearance&&Math.abs(p.z-b.z)<b.depth/2+clearance);
   const inEntity = (p:Point,clearance=0)=>layout.entities.some(e=>Math.abs(p.x-e.x)<e.width/2+clearance&&Math.abs(p.z-e.z)<e.depth/2+clearance);
   const isWater = (p: Point, clearance = 0) => nearRiver(p,riverWidth/2+clearance);
+  const KNOLL_LIFT = H * 0.85;
+  const isKnoll = (p: Point) => {
+    if (!inTownOutline(p, 0.9)) return false;
+    if (isRoad(p, 0.9) || isWater(p, 1.0) || inHouse(p, 1.0) || inEntity(p, 0.8) || (diary && inDiaryGreen(p, 0.8))) return false;
+    const inset = 0.72;
+    return forestRegions.some(region =>
+      pointInPolygon(p, region.polygon)
+      && pointInPolygon({ x: p.x + inset, z: p.z }, region.polygon)
+      && pointInPolygon({ x: p.x - inset, z: p.z }, region.polygon)
+      && pointInPolygon({ x: p.x, z: p.z + inset }, region.polygon)
+      && pointInPolygon({ x: p.x, z: p.z - inset }, region.polygon),
+    );
+  };
+  const knollBaseY = (p: Point) => (isKnoll(p) ? KNOLL_LIFT : 0);
   const bounds = townTerrainBounds;
   const width = bounds.maxX - bounds.minX, depth = bounds.maxZ - bounds.minZ;
   const foundation = new ThinBrickKit(scene, 'terrain-foundation');
@@ -77,9 +94,17 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
       groundTiles.push(p);
       terrain.brick(x,0.0,z,terrainStuds,terrainStuds,rand()<0.14?C.moss:C.green,H/3,false);
     } else {
-      groundTiles.push(p);
       const nearShore = isWater(p,0.55);
-      (nearShore ? shore : terrain).brick(x,0.0,z,terrainStuds,terrainStuds,nearShore?C.sand:greens[Math.floor(rand()*greens.length)],H/3,!house && !mobile);
+      if (!nearShore && isKnoll(p)) {
+        // Gentle stepped forest micro-terrace; register its top for winter snow
+        // instead of groundTiles so seasonal cover never buries inside the step.
+        terrain.brick(x,0.0,z,terrainStuds,terrainStuds,C.moss,KNOLL_LIFT,false);
+        terrain.brick(x,KNOLL_LIFT,z,terrainStuds,terrainStuds,greens[Math.floor(rand()*greens.length)],H/3,!house && !mobile);
+        snowSurfaces.add({ x, y: KNOLL_LIFT + H / 3, z, width: tileSize - 0.015, depth: tileSize - 0.015, anchor: { x, z } });
+      } else {
+        groundTiles.push(p);
+        (nearShore ? shore : terrain).brick(x,0.0,z,terrainStuds,terrainStuds,nearShore?C.sand:greens[Math.floor(rand()*greens.length)],H/3,!house && !mobile);
+      }
     }
   }
   // Bridge built in a single local frame; its posts and deck share the same transform.
@@ -142,60 +167,174 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   // checked against reserved article lots, roads, water and fixed entities,
   // so the extra colour never leaks into a future building footprint.
   const decor: {x:number;z:number;radius:number}[]=[];
+  // Scenic river embankment & miniature timber dock near the west bridge.
+  let dockAnchor: Point | undefined;
+  if (bridge) {
+    for (let i = 1; i < riverSamples.length - 1; i++) {
+      const pt = riverSamples[i];
+      const dist = Math.hypot(pt.x - bridge.x, pt.z - bridge.z);
+      if (dist < 2.8 || dist > 5.6 || Math.abs(pt.z) > 10) continue;
+      const prev = riverSamples[i - 1], next = riverSamples[i + 1];
+      const tx = next.x - prev.x, tz = next.z - prev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      let nx = tz / tLen, nz = -tx / tLen;
+      if (nx < 0) { nx = -nx; nz = -nz; } // orient toward the east town embankment
+      const bank = { x: pt.x + nx * (riverWidth / 2 + 0.14), z: pt.z + nz * (riverWidth / 2 + 0.14) };
+      const jetty = { x: pt.x + nx * (riverWidth / 2 - 0.34), z: pt.z + nz * (riverWidth / 2 - 0.34) };
+      if (!inTownOutline(bank, 1.0)) continue;
+      if (isRoad(bank, 0.72) || inHouse(bank, 0.72) || inEntity(bank, 0.65) || isBridgeDeck(jetty, 1.35)) continue;
+      const dockYaw = Math.atan2(-nz, nx);
+      const c = Math.cos(dockYaw), s = Math.sin(dockYaw);
+      const toWorld = (lx: number, lz: number) => ({ x: jetty.x + c * lx + s * lz, z: jetty.z - s * lx + c * lz });
+      kit.anchor = bank;
+      // Timber support pilings standing in the river & embankment edge.
+      for (const lx of [-0.52, 0.42]) for (const lz of [-0.34, 0.34]) {
+        const post = toWorld(lx, lz);
+        kit.cylinder(post.x, 0.0, post.z, 0.11, 0.38, C.brown);
+      }
+      // Planked jetty deck extending cleanly over the water.
+      for (let plank = -2; plank <= 2; plank++) {
+        const pCenter = toWorld(plank * 0.25, 0);
+        kit.box(pCenter.x, 0.16, pCenter.z, 0.22, 0.075, 0.86, plank % 2 === 0 ? C.tan : C.brown, dockYaw);
+      }
+      snowSurfaces.add({ x: jetty.x, y: 0.20, z: jetty.z, width: 1.24, depth: 0.84, yaw: dockYaw, anchor: bank });
+      // Two mooring bollards with ivory rope-cap tops at the water-side corners.
+      for (const lz of [-0.36, 0.36]) {
+        const bollard = toWorld(-0.56, lz);
+        kit.cylinder(bollard.x, 0.28, bollard.z, 0.11, 0.34, C.brown);
+        kit.cylinder(bollard.x, 0.46, bollard.z, 0.14, 0.055, C.ivory);
+        snowSurfaces.add({ x: bollard.x, y: 0.49, z: bollard.z, width: 0.14, depth: 0.14, anchor: bank });
+      }
+      // Small timber crate & lantern accent on the shoreward corner.
+      const crate = toWorld(0.46, 0.24);
+      kit.box(crate.x, 0.29, crate.z, 0.24, 0.20, 0.24, C.sand, dockYaw + 0.14);
+      kit.anchor = undefined;
+      dockAnchor = bank;
+      break;
+    }
+  }
+  // Safe calm-water rowboat anchors for living atmosphere (clear of bridge & dock).
+  const boatAnchors: { x: number; z: number; yaw: number }[] = [];
+  for (let i = 2; i < riverSamples.length - 2 && boatAnchors.length < 2; i++) {
+    const pt = riverSamples[i];
+    if (Math.abs(pt.z) > 13.5 || !inTownOutline(pt, 2.2)) continue;
+    if (!isWater(pt, -0.25) || isBridgeDeck(pt, 1.8)) continue;
+    if (dockAnchor && Math.hypot(pt.x - dockAnchor.x, pt.z - dockAnchor.z) < 1.35) continue;
+    if (bridge && boatAnchors.length === 0 && Math.hypot(pt.x - bridge.x, pt.z - bridge.z) > 6.5) continue;
+    if (boatAnchors.some(other => Math.hypot(other.x - pt.x, other.z - pt.z) < 6.2)) continue;
+    const prev = riverSamples[i - 1], next = riverSamples[i + 1];
+    const yaw = Math.atan2(next.x - prev.x, next.z - prev.z);
+    boatAnchors.push({ x: Number(pt.x.toFixed(3)), z: Number(pt.z.toFixed(3)), yaw: Number(yaw.toFixed(3)) });
+  }
   const canPlaceDecor = (p: Point, radius: number, gap = 0.18) =>
     !isRoad(p, radius + 0.18) && !isWater(p, radius + 0.12) && !inHouse(p, radius + 0.10)
     && !inEntity(p, radius + 0.08) && Math.hypot(p.x,p.z)>3.2
     && !(diary && inDiaryGreen(p, radius + 0.20))
+    && !(dockAnchor && Math.hypot(dockAnchor.x - p.x, dockAnchor.z - p.z) < 1.02 + radius + gap)
     && !decor.some(t=>Math.hypot(t.x-p.x,t.z-p.z)<t.radius+radius+gap);
-  function tree(x:number,z:number,size:number,autumn:boolean) {
+  type TreeArchetype = 'oak' | 'pine' | 'broad';
+  function tree(x:number,z:number,size:number,autumn:boolean,archetype:TreeArchetype) {
+    const baseY = knollBaseY({ x, z });
     kit.anchor = foliage.anchor = { x,z };
     // One invisible crown hull keeps tree occlusion without ray-testing every leaf instance.
     treePicking.anchor = { x,z };
-    treePicking.box(x,.97,z,1.44*size,1.6,1.44*size,C.leaf);
     const leaf=autumn?C.yellow:C.leaf, shade=autumn?C.coral:C.pine;
     trees.push({ x,z,size });
     const crown = new SnowSurfaces();
-    kit.brick(x,0.09,z,1,1,C.brown,H*4,false);
-    for(let level=0;level<4;level++) {
-      const count=[3,4,3,2][level],y=0.70+level*H*0.9;
-      for(let i=0;i<count;i++) for(let j=0;j<count;j++) {
-        if((i===0||i===count-1)&&(j===0||j===count-1)&&count>2) continue;
-        const bx=x+(i-(count-1)/2)*S*size,bz=z+(j-(count-1)/2)*S*size;
-        foliage.brick(bx,y,bz,1,1,(i+j+level)%4===0?shade:leaf,H,true);
-        crown.column({ x:bx,y:y+H+0.025,z:bz,width:S-0.01,depth:S-0.01 });
+    if (archetype === 'pine') {
+      // Tall slender tiered Nordic pine/spruce with stepped pyramidal brick layers.
+      treePicking.box(x, baseY + 1.18, z, 1.18 * size, 2.05, 1.18 * size, C.leaf);
+      kit.brick(x, baseY + 0.09, z, 1, 1, C.brown, H * 3.1, false);
+      const tiers: Array<{ offsets: [number, number][]; y: number; primary: string; tip: string }> = [
+        { y: baseY + 0.56, primary: shade, tip: leaf, offsets: [[-1,-1],[0,-1],[1,-1],[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]] },
+        { y: baseY + 0.56 + H * 0.94, primary: shade, tip: leaf, offsets: [[0,-1],[-1,0],[0,0],[1,0],[0,1]] },
+        { y: baseY + 0.56 + H * 1.88, primary: shade, tip: leaf, offsets: [[-0.5,-0.5],[0.5,-0.5],[-0.5,0.5],[0.5,0.5]] },
+        { y: baseY + 0.56 + H * 2.82, primary: leaf, tip: shade, offsets: [[0,0],[0,-0.55],[0,0.55],[-0.55,0],[0.55,0]] },
+        { y: baseY + 0.56 + H * 3.76, primary: leaf, tip: leaf, offsets: [[0,0]] },
+      ];
+      tiers.forEach((tier, level) => {
+        tier.offsets.forEach(([ox, oz], idx) => {
+          const bx = x + ox * S * size, bz = z + oz * S * size;
+          const tintColor = (idx + level) % 3 === 0 ? tier.tip : tier.primary;
+          foliage.brick(bx, tier.y, bz, 1, 1, tintColor, H, true);
+          crown.column({ x: bx, y: tier.y + H + 0.025, z: bz, width: S - 0.01, depth: S - 0.01 });
+        });
+      });
+    } else if (archetype === 'broad') {
+      // Graceful riverside / ornamental tree with wider, slightly lower umbrella canopy.
+      treePicking.box(x, baseY + 0.88, z, 1.62 * size, 1.45, 1.62 * size, C.leaf);
+      kit.brick(x, baseY + 0.09, z, 1, 1, C.brown, H * 3.2, false);
+      const levels = [
+        { count: 4, y: baseY + 0.58 },
+        { count: 4, y: baseY + 0.58 + H * 0.88 },
+        { count: 2, y: baseY + 0.58 + H * 1.76 },
+      ];
+      levels.forEach(({ count, y }, level) => {
+        for (let i = 0; i < count; i++) for (let j = 0; j < count; j++) {
+          if ((i === 0 || i === count - 1) && (j === 0 || j === count - 1) && count > 2) continue;
+          const bx = x + (i - (count - 1) / 2) * S * size, bz = z + (j - (count - 1) / 2) * S * size;
+          foliage.brick(bx, y, bz, 1, 1, (i + j + level) % 4 === 0 ? shade : leaf, H, true);
+          crown.column({ x: bx, y: y + H + 0.025, z: bz, width: S - 0.01, depth: S - 0.01 });
+        }
+      });
+      for (const side of [-1, 1]) {
+        const bx = x + side * S * 1.38 * size;
+        foliage.brick(bx, baseY + 0.44, z, 1, 1, shade, H * 0.85, false);
+        crown.column({ x: bx, y: baseY + 0.44 + H * 0.85 + 0.02, z, width: S - 0.01, depth: S - 0.01 });
       }
+    } else {
+      // Classic fluffy round-crown oak / maple.
+      treePicking.box(x, baseY + 0.97, z, 1.44 * size, 1.6, 1.44 * size, C.leaf);
+      kit.brick(x, baseY + 0.09, z, 1, 1, C.brown, H * 4, false);
+      for(let level=0;level<4;level++) {
+        const count=[3,4,3,2][level],y=baseY+0.70+level*H*0.9;
+        for(let i=0;i<count;i++) for(let j=0;j<count;j++) {
+          if((i===0||i===count-1)&&(j===0||j===count-1)&&count>2) continue;
+          const bx=x+(i-(count-1)/2)*S*size,bz=z+(j-(count-1)/2)*S*size;
+          foliage.brick(bx,y,bz,1,1,(i+j+level)%4===0?shade:leaf,H,true);
+          crown.column({ x:bx,y:y+H+0.025,z:bz,width:S-0.01,depth:S-0.01 });
+        }
+      }
+      foliage.brick(x, baseY + 1.5, z, 1, 1, leaf, H, true);
+      crown.column({ x, y: baseY + 1.5 + H + 0.025, z, width: S - 0.01, depth: S - 0.01 });
     }
-    foliage.brick(x,1.5,z,1,1,leaf,H,true);
-    crown.column({ x,y:1.5+H+0.025,z,width:S-0.01,depth:S-0.01 });
     snowSurfaces.items.push(...crown.items.map(surface => ({ ...surface, anchor: { x,z } })));
     kit.anchor = foliage.anchor = undefined;
   }
   let attempts=0;
-  while(decor.filter(item=>item.radius>=0.6).length<(mobile ? 140 : 220)&&attempts++<14000) {
+  while(trees.length<(mobile ? 140 : 220)&&attempts++<14000) {
     const x=bounds.minX+1+rand()*(width-2),z=bounds.minZ+1+rand()*(depth-2),p={x,z};
     const radius=0.72;
     if(!inTownOutline(p,radius+.4)||!canPlaceDecor(p,radius,0.22))continue;
-    const inForest=layout.regions.some(r=>r.kind==='forest'&&pointInPolygon(p,r.polygon));
+    const inForest=forestRegions.some(r=>pointInPolygon(p,r.polygon));
     if(!inForest&&rand()>0.38)continue;
-    decor.push({x,z,radius});tree(x,z,0.95+rand()*0.12,rand()<0.16);
+    const nearBank = isWater(p, 2.8);
+    const kindRoll = ecologyRand();
+    const archetype: TreeArchetype = inForest
+      ? (kindRoll < 0.72 ? 'pine' : kindRoll < 0.90 ? 'oak' : 'broad')
+      : nearBank
+        ? (kindRoll < 0.65 ? 'broad' : 'oak')
+        : (kindRoll < 0.18 ? 'pine' : kindRoll < 0.38 ? 'broad' : 'oak');
+    decor.push({x,z,radius});tree(x,z,0.95+rand()*0.12,rand()<0.16,archetype);
   }
   // Coloured LEGO flower clusters, planters and tiny crates break up the
   // expanded green field without introducing unrelated clickable buildings.
   const accentColors=[C.coral,C.red,C.blue,C.teal,C.yellow,C.cream,C.navy];
   const placeAccent=(x:number,z:number,index:number) => {
+    const baseY = knollBaseY({ x, z });
     kit.anchor = { x,z };
     const accent=accentColors[index%accentColors.length];
     if(index%3===0) {
-      kit.brick(x,0.06,z,1,1,C.green,H/3,false);
-      kit.cylinder(x,0.27,z,0.055,0.25,C.leaf);
-      kit.cylinder(x,0.43,z,0.18,0.07,accent);
-      kit.cylinder(x+0.11,0.39,z+0.04,0.12,0.06,accent);
+      kit.brick(x,baseY+0.06,z,1,1,C.green,H/3,false);
+      kit.cylinder(x,baseY+0.27,z,0.055,0.25,C.leaf);
+      kit.cylinder(x,baseY+0.43,z,0.18,0.07,accent);
+      kit.cylinder(x+0.11,baseY+0.39,z+0.04,0.12,0.06,accent);
     } else if(index%3===1) {
-      kit.brick(x,0.07,z,1,1,accent,H/3,true);
-      kit.brick(x,0.29,z,1,1,index%2?C.ivory:C.yellow,H/3,false);
+      kit.brick(x,baseY+0.07,z,1,1,accent,H/3,true);
+      kit.brick(x,baseY+0.29,z,1,1,index%2?C.ivory:C.yellow,H/3,false);
     } else {
-      kit.brick(x,0.07,z,1,1,accent,H/3,false);
-      kit.box(x,0.31,z,0.18,0.17,0.18,index%2?C.ivory:C.yellow);
+      kit.brick(x,baseY+0.07,z,1,1,accent,H/3,false);
+      kit.box(x,baseY+0.31,z,0.18,0.17,0.18,index%2?C.ivory:C.yellow);
     }
     kit.anchor = undefined;
   };
@@ -243,5 +382,5 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
   const glints=meshes.filter(m=>m.metadata.baseColor==='#abdadd');
   // Leave the space beyond the modeled board empty so the scene's clear color
   // matches the surrounding UI exactly, without tone mapping a ground material.
-  return {meshes:[...meshes,...fountainMeshes],shadowCasters:[...propMeshes,...foliageMeshes,...fountainMeshes,...lamps],lamps,decor,bridge,glints,waterMeshes,isRoad,isWater,inHouse,inBuiltHouse,inEntity,groundMeshes,shoreMeshes,roadMeshes,foliageMeshes,groundTiles,waterTiles,terrainStuds,trees,snowSurfaces:snowSurfaces.items,waterSurfaces:layout.features?.some(feature=>feature.kind==='about')?[]:[{x:0,y:0.218,z:0,diameter:1.12},{x:0,y:0.88,z:0,diameter:0.50}]};
+  return {meshes:[...meshes,...fountainMeshes],shadowCasters:[...propMeshes,...foliageMeshes,...fountainMeshes,...lamps],lamps,lampPositions,boatAnchors,decor,bridge,glints,waterMeshes,isRoad,isWater,inHouse,inBuiltHouse,inEntity,groundMeshes,shoreMeshes,roadMeshes,foliageMeshes,groundTiles,waterTiles,terrainStuds,trees,snowSurfaces:snowSurfaces.items,waterSurfaces:layout.features?.some(feature=>feature.kind==='about')?[]:[{x:0,y:0.218,z:0,diameter:1.12},{x:0,y:0.88,z:0,diameter:0.50}]};
 }

@@ -24,16 +24,18 @@ import { blendTownDaylight, daylightStep, getTownDaylight } from '../../data/tow
 import { SEASON_PROFILES } from '../../data/town-seasons';
 import { createSeasonController } from './seasons';
 import { createWeatherController } from './weather';
+import { attachTownWaterShader } from './water-shader';
+import { createTownAtmosphere } from './atmosphere';
 import { createPostNoticeProjector } from './post-notices';
 import type { PostNoticeFrame } from '../../data/town-post-notices';
 import type { TownLayout } from '../../data/town-layout';
 import { clampToTownTerrain, townTerrainBounds } from '../../data/town-outline';
-import type { TownCameraPose, TownSceneProps, TownTarget } from './types';
+import type { TownCameraPose, TownQualityMode, TownSceneProps, TownTarget, TownWeatherMode } from './types';
 import { targetVisualState, stepGlass, targetKey, type TownInteractiveBuilding, type TownInteractiveTarget } from './interaction';
 import { ARTICLE_FOCUS_MS, ARTICLE_FOCUS_ZOOM, clampToPanBounds, getArticleFocusPose, getCameraPanBounds, getDragPanDelta } from './view';
 import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, townEdgeState, worldEdgeVisibility } from './edge-reveal';
 
-export type SceneState = Pick<TownSceneProps,'target'|'diaryMode'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'>;
+export type SceneState = Pick<TownSceneProps,'target'|'diaryMode'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'|'weatherMode'|'qualityMode'>;
 export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onTownExplored'> & {
   onResolveNewPostAnchors?: (frame: PostNoticeFrame) => void;
 };
@@ -49,10 +51,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const buildStarted=performance.now();
   const mobile=window.matchMedia('(max-width: 720px)').matches;
   const engine=new Engine(canvas,true,{stencil:true,preserveDrawingBuffer:false,powerPreference:'default'});
-  // A 1.25 DPR ceiling keeps bevel highlights crisp while avoiding the 2.25x
-  // render-target cost that a 1.5 DPR cap caused on Retina displays.
-  const maxDpr = mobile ? 1 : 1.25;
-  engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,maxDpr));
+  let qualityMode: TownQualityMode = initial.qualityMode ?? 'standard';
+  const dprForQuality = (mode: TownQualityMode) => mobile ? 1 : (mode === 'high' ? 2 : 1.25);
+  engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,dprForQuality(qualityMode)));
+  canvas.dataset.qualityMode = qualityMode;
   let disposed=false;
   let paused=false;
   let inView=true,visible=!document.hidden,lastFrame=0,renderBurst=8;
@@ -75,7 +77,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   scene.clearColor=Color4.FromHexString('#ffffffff');
   scene.imageProcessingConfiguration.toneMappingEnabled=true;
   scene.imageProcessingConfiguration.toneMappingType=ImageProcessingConfiguration.TONEMAPPING_ACES;
-  scene.imageProcessingConfiguration.contrast=1.06;
+  scene.imageProcessingConfiguration.contrast=1.09;
   const saved=initial.initialCamera;
   const camera=new ArcRotateCamera('diorama-camera',Math.PI*0.68,0.96,36,new Vector3(saved?.x??0,saved?.y??0.2,saved?.z??0),scene);
   camera.mode=Camera.ORTHOGRAPHIC_CAMERA;
@@ -118,6 +120,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   hemi.specular=Color3.Black();
   const sun=new DirectionalLight('local-time-sun',new Vector3(0,-1,0),scene);
   sun.shadowMinZ=0.1;sun.shadowMaxZ=180;
+  // Shadowless cool-blue rim/fill directional light adds crisp architectural volume to shadow sides.
+  const rim=new DirectionalLight('painterly-rim-fill',new Vector3(0,-1,0),scene);
+  rim.shadowEnabled=false;
+  rim.specular=Color3.Black();
   const shadows=new ShadowGenerator(mobile?512:2048,sun);
   shadows.usePercentageCloserFiltering=!mobile;shadows.filteringQuality=mobile?ShadowGenerator.QUALITY_LOW:ShadowGenerator.QUALITY_MEDIUM;
   shadows.bias=0.00012;shadows.normalBias=0.018;
@@ -155,6 +161,9 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     ...diaryPlaces.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
   ]);
   const postNotices=createPostNoticeProjector(scene,camera,houses);
+  const waterShader=attachTownWaterShader(scene,world.waterMeshes);
+  const atmosphere=createTownAtmosphere({scene,world,houses,seed:layout.seed,mobile});
+  const roadMaterials=Array.from(new Set(world.roadMeshes.map(m=>m.material as PBRMaterial).filter(Boolean)));
   const seasons=createSeasonController({scene,world,mobile,seed:layout.seed,surfaces:[...world.snowSurfaces,...houses.flatMap(h=>h.snowSurfaces)]});
   const weather=createWeatherController(scene,layout.seed,mobile);
   seasons.set(initial.season,initial.reducedMotion);
@@ -182,17 +191,18 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       const target=mesh.metadata?.townTarget as TownTarget|undefined;
       const building=target&&targetByKey.get(targetKey(target))?.building;
       const reveal=worldEdgeVisibility(scene,building?.x??point.x,0,building?.z??point.z);
-      const strength=(mat.emissiveIntensity??1)*reveal*(1-(mesh.metadata?.townGlass??0));
+      const vis=mesh.visibility??1;
+      const strength=(mat.emissiveIntensity??1)*reveal*(1-(mesh.metadata?.townGlass??0))*vis;
       result.set((mat.emissiveColor?.r??0)*strength,(mat.emissiveColor?.g??0)*strength,(mat.emissiveColor?.b??0)*strength,mat.alpha);
     };
     // Empty include lists glow every emissive object. Explicit exclusions prevent
     // filter outlines from turning whole houses into night lights.
-    for(const m of [...world.meshes,...seasons.meshes])glow.addExcludedMesh(m);
+    for(const m of [...world.meshes,...seasons.meshes,...atmosphere.excludeFromGlow])glow.addExcludedMesh(m);
     for(const m of houseMeshes)if(!m.metadata.glass)glow.addExcludedMesh(m);
     for(const figure of figures)for(const mesh of figure.meshes)glow.addExcludedMesh(mesh);
     highlights=new highlightModule.HighlightLayer('article-floor-highlight',scene,{mainTextureRatio:mobile?0.32:0.5});
     highlights.blurHorizontalSize=mobile?0.35:0.55;highlights.blurVerticalSize=mobile?0.35:0.55;highlights.innerGlow=false;
-    if(fxaaModule){fxaa=new fxaaModule.FxaaPostProcess('brick-fxaa',1,camera);fxaa.samples=1;}
+    if(fxaaModule){fxaa=new fxaaModule.FxaaPostProcess('brick-fxaa',1,camera);fxaa.samples=qualityMode==='high'?2:1;}
     effectsReady=true;canvas.dataset.effectsReady='true';
     lighting();
     highlightSignature='';update(state);
@@ -257,13 +267,15 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   applyDiaryMode(diaryMode);
   let state={...initial};let frames=0;let elapsed=0;
-  let weatherSlot=Math.floor(Date.now()/900000),rainy=weatherIsPrecipitating(layout.seed,weatherSlot);
+  let weatherMode:TownWeatherMode=initial.weatherMode??'auto';
+  const resolveRainy=(mode:TownWeatherMode,slot:number)=>mode==='clear'?false:mode==='precip'?true:weatherIsPrecipitating(layout.seed,slot);
+  let weatherSlot=Math.floor(Date.now()/900000),rainy=resolveRainy(weatherMode,weatherSlot);
   let lightTarget=getTownDaylight(new Date(Date.now()),state.colorMode==='night',rainy);
   let light=lightTarget,lightClock=Date.now(),lightUntil=0,lastLightAt=0;
   const shadowDirection=Vector3.Zero();
   let townNight=light.night>=.5;
-  const lampColor=color('#ffba5b'),windowColor=color('#ffb751');
-  const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d'),overcast=color('#bac4ce');
+  const lampColor=color('#ffc266'),windowColor=color('#ffc266');
+  const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d');
   const citizens=createLife(layout,randomFor(`${layout.seed}:residents`));
   const figures=citizens.map((person,index)=>buildMinifig(scene,person.role,index,mobile));
   let nightVisitorSlot=-1;
@@ -290,37 +302,53 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   function applyLighting(now:number) {
     const amount=now>=lightUntil?1:1-Math.exp(-(now-lastLightAt)/320);
     light=blendTownDaylight(light,lightTarget,amount);lastLightAt=now;
-    const {night,cloud}=light,day=1-night;
+    const {night,cloud}=light;
     sun.direction.copyFromFloats(...light.direction).normalize();
     sun.position.copyFrom(sun.direction).scaleInPlace(-70);
-    // Direct sunlight vanishes before rain appears, including during transitions.
-    sun.intensity=light.sun*(1-daylightStep(0,.55,cloud));
+    sun.intensity=light.sun;
     sun.diffuse.copyFromFloats(...light.sunColor);sun.specular.copyFrom(sun.diffuse);
-    hemi.diffuse.copyFromFloats(...light.skyColor);Color3.LerpToRef(hemi.diffuse,overcast,cloud*.8,hemi.diffuse);
+    hemi.diffuse.copyFromFloats(...light.skyColor);
     hemi.groundColor.copyFromFloats(...light.groundColor);
-    hemi.intensity=light.sky+cloud*day*.13;
-    scene.imageProcessingConfiguration.exposure=light.exposure-cloud*day*.08;
-    shadows.setDarkness(1-daylightStep(0,.18,sun.intensity)*.95);
+    hemi.intensity=light.sky;
+    rim.direction.copyFromFloats(...light.rimDirection).normalize();
+    rim.diffuse.copyFromFloats(...light.rimColor);
+    rim.intensity=light.rimIntensity;
+    scene.imageProcessingConfiguration.exposure=light.exposure;
+    shadows.setDarkness(light.shadowDarkness);
     if(edgeState){
       edgeState.sunRay=[sun.direction.x,sun.direction.y,sun.direction.z];
-      edgeState.cloudStrength=mobile?0:.4*daylightStep(0,.5,sun.intensity);
+      edgeState.cloudStrength=mobile?0:.36*(1-night)*(1-cloud*.75)*daylightStep(.2,1.5,sun.intensity);
     }
     if(sun.intensity>.001&&!sun.direction.equalsWithEpsilon(shadowDirection,.000001)){
       shadows.getShadowMap()?.resetRefreshCounter();shadowDirection.copyFrom(sun.direction);
     }
+    const wetSheen=SEASON_PROFILES[state.season].waterVariant==='frozen'?0:cloud;
+    for(const mat of roadMaterials){
+      mat.clearCoat.intensity=0.25+wetSheen*0.55;
+      mat.clearCoat.roughness=0.21-wetSheen*0.11;
+      mat.roughness=0.29-wetSheen*0.08;
+    }
     for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass){
-      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.5;
+      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
       Color3.LerpToRef(dayGlass,nightGlass,night,mat.albedoColor);
     }
-    for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.5;}
-    weather.set(SEASON_PROFILES[state.season].precipitation,cloud>.6,state.reducedMotion,daylightStep(.6,1,cloud));
-    if(glow)glow.isEnabled=night>.001;
+    for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.65;}
+    const waterFrozen=SEASON_PROFILES[state.season].waterVariant==='frozen'||state.reducedMotion;
+    waterShader.frozen=waterFrozen?1:0;
+    waterShader.night=night;
+    weather.set(SEASON_PROFILES[state.season].precipitation,cloud>.55,state.reducedMotion,daylightStep(.55,1,cloud));
+    if(glow){glow.isEnabled=night>.001;glow.intensity=light.glowIntensity;}
     const nextNight=night>=.5;
     if(nextNight!==townNight){townNight=nextNight;considerNightVisitor();}
   }
   function update(next:SceneState) {
     const seasonChanged=next.season!==state.season;
-    const environmentChanged=next.colorMode!==state.colorMode||seasonChanged||next.reducedMotion!==state.reducedMotion;
+    const nextWeatherMode:TownWeatherMode=next.weatherMode??'auto';
+    const nextRainy=resolveRainy(nextWeatherMode,weatherSlot);
+    const weatherChanged=nextWeatherMode!==weatherMode||nextRainy!==rainy;
+    weatherMode=nextWeatherMode;rainy=nextRainy;
+    if(next.qualityMode&&next.qualityMode!==qualityMode)setQuality(next.qualityMode);
+    const environmentChanged=next.colorMode!==state.colorMode||seasonChanged||next.reducedMotion!==state.reducedMotion||weatherChanged;
     if(seasonChanged) {
       for(const mesh of seasons.meshes){highlights?.removeMesh(mesh);glow?.removeExcludedMesh(mesh);shadows.removeShadowCaster(mesh);}
       seasons.set(next.season,next.reducedMotion);seasonChanges++;
@@ -382,7 +410,18 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   };
   let flightTarget:TownTarget|undefined;
   let focusFlight: { from: TownCameraPose; to: Vector3; started:number; maxZoom:number; onComplete:()=>void; onCancel?:()=>void } | undefined;
+  let cameraGlide: { from: TownCameraPose; to: TownCameraPose; started: number; duration: number } | undefined;
+  const easeQuint=(t:number)=>t*t*t*(10+t*(-15+6*t));
+  const cancelGlide=()=>{cameraGlide=undefined;};
+  const clearSettledFlightTarget=()=>{
+    if(flightTarget&&!focusFlight){
+      delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;
+      flightTarget=undefined;
+      update(state);
+    }
+  };
   function cancelFocus(){
+    cancelGlide();
     const cancel=focusFlight?.onCancel;
     if(focusFlight){delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;}
     const held=flightTarget;focusFlight=undefined;flightTarget=undefined;
@@ -428,7 +467,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     const data=hit?.hit?hit.pickedMesh?.metadata:undefined;
     return data?.citizen!==undefined?{citizen:Number(data.citizen)}:data?.townTarget as TownTarget|undefined;
   }
-  const onWheel=(e:WheelEvent)=>{e.preventDefault();if(focusFlight){if(!focusFlight.onCancel)return;cancelFocus();}applyZoom(zoom-e.deltaY*0.0015);clearHover();};
+  const onWheel=(e:WheelEvent)=>{e.preventDefault();cancelGlide();if(focusFlight){if(!focusFlight.onCancel)return;cancelFocus();}clearSettledFlightTarget();applyZoom(zoom-e.deltaY*0.0015);clearHover();};
   const onMove=(e:PointerEvent)=>{
     if(focusFlight)return;
     if(pointers.has(e.pointerId))pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
@@ -465,7 +504,9 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const onLeave=(e:PointerEvent)=>{if(e.pointerType!=='mouse')return;clearHover();if(!down)canvas.style.cursor='grab';};
   let down:{x:number;y:number;lastX:number;lastY:number;pointerId:number;moved:boolean}|undefined;
   const onDown=(e:PointerEvent)=>{
+    cancelGlide();
     if(focusFlight){if(!focusFlight.onCancel)return;cancelFocus();}
+    clearSettledFlightTarget();
     if(e.button!==0||(e.pointerType==='mouse'&&!e.isPrimary))return;
     pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
     canvas.setPointerCapture?.(e.pointerId);
@@ -512,6 +553,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   function captureReturnView(pose:TownCameraPose){
     const projection=edgeState&&viewTransform.clone(), restoreFootprint=edgeState?.field.saveFootprint();
     return ()=>{
+      cancelGlide();
       applyZoom(pose.zoom);
       camera.target.set(pose.x,pose.y,pose.z);
       clampCameraTarget();
@@ -546,7 +588,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   function render(){
     if(disposed||paused||!inView||!visible)return;
-    const now=performance.now();if(now-lastFrame<(focusFlight?1000/60:mobile?1000/24:1000/30))return;
+    const now=performance.now();if(now-lastFrame<((focusFlight||cameraGlide)?1000/60:mobile?1000/24:1000/30))return;
     const frameSeconds=lastFrame?(now-lastFrame)/1000:0.016;
     const dt=Math.min(0.05,frameSeconds);lastFrame=now;elapsed+=dt;
     let completedFocus:(()=>void)|undefined;
@@ -556,7 +598,28 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       applyZoom(pose.zoom);
       camera.target.set(pose.x,pose.y,pose.z);
       canvas.dataset.focusProgress=String(Math.min(1,age/ARTICLE_FOCUS_MS));
-      if(age>=ARTICLE_FOCUS_MS){completedFocus=focusFlight.onComplete;focusFlight=undefined;}
+      if(age>=ARTICLE_FOCUS_MS){
+        completedFocus=focusFlight.onComplete;
+        focusFlight=undefined;
+        if(flightTarget?.kind==='diary'){
+          delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;
+          flightTarget=undefined;
+          update(state);
+        }
+      }
+    }else if(cameraGlide){
+      const age=now-cameraGlide.started;
+      const t=Math.max(0,Math.min(1,age/cameraGlide.duration));
+      const e=easeQuint(t);
+      const startSpan=1/cameraGlide.from.zoom,endSpan=1/cameraGlide.to.zoom;
+      applyZoom(1/(startSpan+(endSpan-startSpan)*e));
+      camera.target.set(
+        cameraGlide.from.x+(cameraGlide.to.x-cameraGlide.from.x)*e,
+        cameraGlide.from.y+(cameraGlide.to.y-cameraGlide.from.y)*e,
+        cameraGlide.from.z+(cameraGlide.to.z-cameraGlide.from.z)*e,
+      );
+      clampCameraTarget();
+      if(t>=1)cameraGlide=undefined;
     }
     scene.updateTransformMatrix();
     const transform=scene.getTransformMatrix();
@@ -589,7 +652,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     }
     if(viewChanged)viewTransform.copyFrom(transform);
     const slot=Math.floor(Date.now()/900000);
-    if(slot!==weatherSlot){weatherSlot=slot;rainy=weatherIsPrecipitating(layout.seed,slot);lighting();considerNightVisitor();}
+    if(slot!==weatherSlot){weatherSlot=slot;rainy=resolveRainy(weatherMode,slot);lighting();considerNightVisitor();}
     if(Math.abs(Date.now()-lightClock)>=1000)lighting();
     else if(light!==lightTarget&&(now-lastLightAt>=100||now>=lightUntil))applyLighting(now);
     if(!state.reducedMotion){
@@ -610,6 +673,11 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       for(const m of f.meshes)m.visibility=opacity;
     });
     weather.tick(dt);seasons.tick(dt,state.reducedMotion);
+    const waterFrozen=SEASON_PROFILES[state.season].waterVariant==='frozen'||state.reducedMotion;
+    waterShader.frozen=waterFrozen?1:0;
+    waterShader.night=light.night;
+    waterShader.time=waterFrozen?0:elapsed;
+    atmosphere.tick(dt,elapsed,{season:state.season,night:light.night,reducedMotion:state.reducedMotion});
     let glassAnimating=false;
     for(const part of targets){
       part.glass=stepGlass(part.glass,part.glassTarget,dt,state.reducedMotion);
@@ -633,9 +701,9 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       window.setTimeout(()=>{void initVisualEffects();},mobile?350:0);
     }
     if(ao&&renderCost>55){slowRenderFrames++;if(slowRenderFrames>=4){ao.dispose();ao=undefined;canvas.dataset.adaptiveAo='off';}}else slowRenderFrames=Math.max(0,slowRenderFrames-1);
-    if(frames===1||focusFlight||completedFocus||viewChanged||edgeMoved||now-lastDiagnostics>500)publishDiagnostics(now);
+    if(frames===1||focusFlight||cameraGlide||completedFocus||viewChanged||edgeMoved||now-lastDiagnostics>500)publishDiagnostics(now);
     completedFocus?.();
-    if(state.reducedMotion&&!glassAnimating&&--renderBurst<=0&&now>=lightUntil&&firstFramePublished&&effectsReady&&scene.isReady()&&engine.areAllEffectsReady()){
+    if(state.reducedMotion&&!cameraGlide&&!glassAnimating&&--renderBurst<=0&&now>=lightUntil&&firstFramePublished&&effectsReady&&scene.isReady()&&engine.areAllEffectsReady()){
       engine.stopRenderLoop(render);canvas.dataset.renderLoop='idle';publishDiagnostics(now);
       // A static town sleeps between minute boundaries; weather slots align too.
       weatherWakeTimer=window.setTimeout(requestDraw,60000-Date.now()%60000+1);
@@ -666,12 +734,57 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(canvas.clientWidth>0&&canvas.clientHeight>0)fit(true);
     requestDraw();
   }
+  function zoomBy(delta:number){
+    if(disposed)return;
+    cancelGlide();
+    if(focusFlight){if(!focusFlight.onCancel)return;cancelFocus();}
+    clearSettledFlightTarget();
+    applyZoom(zoom+delta);
+    clearHover();
+  }
+  function panToPoint(x:number,z:number,targetZoom?:number){
+    if(disposed)return;
+    cancelGlide();
+    if(focusFlight){if(!focusFlight.onCancel)return;cancelFocus();}
+    clearSettledFlightTarget();
+    clearHover();
+    const nextZoom=clampZoom(targetZoom??zoom);
+    const panBounds=getCameraPanBounds(
+      townTerrainBounds,camera.alpha,camera.beta,
+      camera.orthoRight!-camera.orthoLeft!,camera.orthoTop!-camera.orthoBottom!,
+    );
+    const clamped=clampToTownTerrain(clampToPanBounds({x,z},panBounds));
+    if(state.reducedMotion||paused||!inView||!visible||!firstFramePublished){
+      applyZoom(nextZoom);
+      camera.target.set(clamped.x,0.2,clamped.z);
+      clampCameraTarget();
+      requestDraw();
+      return;
+    }
+    cameraGlide={
+      from:getCameraPose(),
+      to:{x:clamped.x,y:0.2,z:clamped.z,zoom:nextZoom},
+      started:performance.now(),
+      duration:560,
+    };
+    requestDraw();
+  }
+  function resetCamera(){panToPoint(0,0,defaultZoom);}
+  function setQuality(mode:TownQualityMode){
+    if(disposed)return;
+    qualityMode=mode;
+    if(!mobile)engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,mode==='high'?2:1.25));
+    if(fxaa)fxaa.samples=mode==='high'?2:1;
+    canvas.dataset.qualityMode=mode;
+    fit(true);
+    requestDraw();
+  }
   const syncVisibility=()=>{if(!paused&&inView&&visible){lastFrame=0;requestDraw();}else{engine.stopRenderLoop();window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;canvas.dataset.renderLoop='paused';}};
   const observer=new IntersectionObserver(([entry])=>{inView=!!entry?.isIntersecting;syncVisibility();if(!inView&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}});observer.observe(canvas);
   const onVisibility=()=>{visible=!document.hidden;syncVisibility();if(!visible&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}};document.addEventListener('visibilitychange',onVisibility);
   if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
-    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,
-    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
+    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,zoomBy,resetCamera,panToPoint,setQuality,
+    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }
