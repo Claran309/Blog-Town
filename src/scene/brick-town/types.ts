@@ -74,6 +74,7 @@ export type TownSceneProps = {
   onHoverTarget: (target?: TownTarget, anchor?: SceneAnchor) => void;
   onResolveTargetAnchor: (target: TownTarget, anchor: SceneAnchor) => void;
   onSelectTarget: (target: TownTarget, pointerType?: string) => void;
+  onSelectEmpty?: () => void;
   onTownExplored?: () => void;
 };
 

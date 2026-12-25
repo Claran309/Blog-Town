@@ -32,15 +32,23 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
     ...(layout.reservedPlots ?? layout.plots),
     ...(layout.features ?? []),
     ...(layout.hamlet?.huts.map(hut => ({ ...hut, width: 2.6, depth: 2.6 })) ?? []),
+    ...(layout.hamlet ? [{ x: layout.hamlet.center.x, z: layout.hamlet.center.z, width: 3.6, depth: 3.6 }] : []),
+    ...(layout.companions?.houses.map(h => ({ x: h.x, z: h.z, width: h.width + 1.1, depth: h.depth + 1.1 })) ?? []),
+    ...(layout.companions?.houses.filter(h => h.pond).map(h => ({ x: h.pond!.x, z: h.pond!.z, width: 2.3, depth: 2.3 })) ?? []),
     ...(diary ? [...diary.boards, ...diary.archived, diary.singleBoard] : []),
   ];
   const inDiaryGreen = (p: Point, clearance = 0) => !!diary
     && p.x > diary.bounds.minX - clearance && p.x < diary.bounds.maxX + clearance
     && p.z > diary.bounds.minZ - clearance && p.z < diary.bounds.maxZ + clearance;
   const nearHamlet = layout.hamlet ? createPathProximity(samplePath(layout.hamlet.path, 12)) : undefined;
+  const nearCompanions = layout.companions ? createPathProximity(samplePath(layout.companions.path, 12)) : undefined;
   const access = layout.plots.map(plot=>createPathProximity(makeThiefArrivalRoute(plot,townTravelRoutes,samplePath,layout.plots)));
-  const isRoad = (p: Point, clearance = 0) => access.some(near=>near(p,0.30+clearance))||roads.some(r => r.near(p,r.width / 2 + clearance)) || !!nearHamlet?.(p, .65 + clearance) || Math.hypot(p.x,p.z) < townCenterRoundaboutRadius + clearance;
-  const inHouse = (p: Point, clearance = 0) => !!(layout.hamlet && Math.hypot(p.x-layout.hamlet.center.x,p.z-layout.hamlet.center.z)<layout.hamlet.radius+1.5+clearance) || reserved.some(b => Math.abs(p.x-b.x) < b.width/2+clearance && Math.abs(p.z-b.z) < b.depth/2+clearance);
+  const isRoad = (p: Point, clearance = 0) => access.some(near=>near(p,0.30+clearance))||roads.some(r => r.near(p,r.width / 2 + clearance)) || !!nearHamlet?.(p, .65 + clearance) || !!nearCompanions?.(p, 0.52 + clearance) || Math.hypot(p.x,p.z) < townCenterRoundaboutRadius + clearance;
+  const inCompanionZone = (p: Point, clearance = 0) => !!(layout.companions && layout.companions.houses.some(h =>
+    Math.hypot(p.x - h.x, p.z - h.z) < Math.max(h.width, h.depth) * 0.62 + 0.72 + clearance
+    || (h.pond && Math.hypot(p.x - h.pond.x, p.z - h.pond.z) < 1.15 + clearance),
+  ));
+  const inHouse = (p: Point, clearance = 0) => !!(layout.hamlet && Math.hypot(p.x-layout.hamlet.center.x,p.z-layout.hamlet.center.z)<layout.hamlet.radius+1.5+clearance) || inCompanionZone(p, clearance) || reserved.some(b => Math.abs(p.x-b.x) < b.width/2+clearance && Math.abs(p.z-b.z) < b.depth/2+clearance);
   const inBuiltHouse = (p:Point,clearance=0)=>layout.plots.some(b=>Math.abs(p.x-b.x)<b.width/2+clearance&&Math.abs(p.z-b.z)<b.depth/2+clearance);
   const inEntity = (p:Point,clearance=0)=>layout.entities.some(e=>Math.abs(p.x-e.x)<e.width/2+clearance&&Math.abs(p.z-e.z)<e.depth/2+clearance);
   const isWater = (p: Point, clearance = 0) => nearRiver(p,riverWidth/2+clearance);
@@ -102,7 +110,13 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
         terrain.brick(x,KNOLL_LIFT,z,terrainStuds,terrainStuds,greens[Math.floor(rand()*greens.length)],H/3,!house && !mobile);
         snowSurfaces.add({ x, y: KNOLL_LIFT + H / 3, z, width: tileSize - 0.015, depth: tileSize - 0.015, anchor: { x, z } });
       } else {
-        groundTiles.push(p);
+        // Keep extreme rim tiles whose east offset snaps outside edgeCell out of
+        // flower scatter while still giving them identical winter snow coverage.
+        if (inTownOutline({ x: x + 0.25, z })) {
+          groundTiles.push(p);
+        } else {
+          snowSurfaces.add({ x, y: 0.09, z, width: tileSize - 0.015, depth: tileSize - 0.015, anchor: { x, z } });
+        }
         (nearShore ? shore : terrain).brick(x,0.0,z,terrainStuds,terrainStuds,nearShore?C.sand:greens[Math.floor(rand()*greens.length)],H/3,!house && !mobile);
       }
     }
@@ -145,6 +159,25 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
     snowSurfaces.add({ x:0,y:1.095,z:0,width:0.18,depth:0.18 });
   }
   const fountainMeshes=fountain.flush('fountain');
+  // Central Plaza subtle mosaic tile accents around the windmill / fountain ring.
+  const mosaicPalette = [C.cream, C.sand, C.blue, C.ivory];
+  kit.anchor = { x: 0, z: 0 };
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI) / 8;
+    const mx = Math.cos(a) * 1.66;
+    const mz = Math.sin(a) * 1.66;
+    // Keep clear of the east/west benches.
+    if (Math.abs(mx) > 0.98 && Math.abs(mz) < 0.62) continue;
+    kit.box(mx, 0.095, mz, 0.28, 0.032, 0.22, mosaicPalette[i % mosaicPalette.length], -a);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + (i * Math.PI) / 2;
+    const dx = Math.cos(a) * 1.92;
+    const dz = Math.sin(a) * 1.92;
+    kit.box(dx, 0.098, dz, 0.26, 0.032, 0.26, i % 2 === 0 ? C.blue : C.sand, a + Math.PI / 4);
+    kit.box(dx, 0.106, dz, 0.12, 0.022, 0.12, C.ivory, a + Math.PI / 4);
+  }
+  kit.anchor = undefined;
   // Benches, flower beds and lamps live outside the walking ring.
   for(const side of [-1,1]) {
     kit.box(side*1.30,0.30,0,0.25,0.10,0.9,C.brown);
@@ -230,8 +263,241 @@ export function buildWorld(scene: Scene, layout: TownLayout, mobile = false) {
     !isRoad(p, radius + 0.18) && !isWater(p, radius + 0.12) && !inHouse(p, radius + 0.10)
     && !inEntity(p, radius + 0.08) && Math.hypot(p.x,p.z)>3.2
     && !(diary && inDiaryGreen(p, radius + 0.20))
+    && !(layout.hamlet && Math.hypot(layout.hamlet.center.x - p.x, layout.hamlet.center.z - p.z) < 2.2 + radius)
     && !(dockAnchor && Math.hypot(dockAnchor.x - p.x, dockAnchor.z - p.z) < 1.02 + radius + gap)
     && !decor.some(t=>Math.hypot(t.x-p.x,t.z-p.z)<t.radius+radius+gap);
+
+  // Helper for micro street props near road verges & plaza perimeter.
+  const canPlaceProp = (p: Point, radius: number, minCenter = 2.6) =>
+    inTownOutline(p, radius + 0.5)
+    && Math.hypot(p.x, p.z) >= minCenter
+    && !isRoad(p, radius + 0.14)
+    && !isWater(p, radius + 0.22)
+    && !inHouse(p, radius + 0.24)
+    && !inEntity(p, radius + 0.18)
+    && !(diary && inDiaryGreen(p, radius + 0.25))
+    && !(layout.companions && Math.hypot(p.x - layout.companions.center.x, p.z - layout.companions.center.z) < layout.companions.radius + 0.4)
+    && !lampPositions.some(l => Math.hypot(l.x - p.x, l.z - p.z) < 0.8 + radius)
+    && !(dockAnchor && Math.hypot(dockAnchor.x - p.x, dockAnchor.z - p.z) < 1.1 + radius)
+    && !decor.some(d => Math.hypot(d.x - p.x, d.z - p.z) < d.radius + radius + 0.22);
+
+  // 1. Two cozy striped-umbrella café tables with miniature stools near the plaza perimeter.
+  const cafeCandidates: Point[] = [];
+  for (let i = 0; i < 24; i++) {
+    const a = (i * Math.PI * 2) / 24 + 0.26;
+    for (const r of [2.95, 3.35, 3.75]) {
+      cafeCandidates.push({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+    }
+  }
+  const placedCafes: Point[] = [];
+  for (const spot of cafeCandidates) {
+    if (placedCafes.length >= 2) break;
+    if (!canPlaceProp(spot, 0.56, 2.75)) continue;
+    if (placedCafes.some(other => Math.hypot(other.x - spot.x, other.z - spot.z) < 2.6)) continue;
+    placedCafes.push(spot);
+    decor.push({ x: spot.x, z: spot.z, radius: 0.62 });
+    const stripe = placedCafes.length === 1 ? C.coral : C.blue;
+    kit.anchor = spot;
+    // Table base, stem, tabletop, miniature coffee cup, and 2 stools.
+    kit.cylinder(spot.x, 0.10, spot.z, 0.30, 0.05, C.black);
+    kit.cylinder(spot.x, 0.28, spot.z, 0.06, 0.34, C.black);
+    kit.cylinder(spot.x, 0.45, spot.z, 0.50, 0.06, C.ivory);
+    kit.cylinder(spot.x + 0.11, 0.51, spot.z - 0.06, 0.075, 0.07, C.cream);
+    for (const side of [-1, 1]) {
+      const sx = spot.x + side * 0.38;
+      kit.cylinder(sx, 0.18, spot.z + side * 0.12, 0.06, 0.20, C.brown);
+      kit.cylinder(sx, 0.29, spot.z + side * 0.12, 0.20, 0.05, C.sand);
+    }
+    // Parasol pole & striped brick umbrella canopy.
+    kit.cylinder(spot.x, 0.80, spot.z, 0.045, 0.72, C.brown);
+    kit.cylinder(spot.x, 1.16, spot.z, 0.96, 0.08, C.ivory, undefined, 0.64);
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const sa = (sIdx * Math.PI) / 4;
+      kit.box(spot.x, 1.18, spot.z, 0.94, 0.065, 0.14, sIdx % 2 === 0 ? stripe : C.ivory, sa);
+    }
+    kit.cylinder(spot.x, 1.24, spot.z, 0.28, 0.06, stripe, undefined, 0.10);
+    snowSurfaces.add({ x: spot.x, y: 1.27, z: spot.z, width: 0.66, depth: 0.66, anchor: spot });
+    kit.anchor = undefined;
+  }
+
+  // 2. Wooden fingerpost road signs at key intersections.
+  const signpostCandidates: Array<Point & { yaw: number }> = [
+    { x: -1.55, z: 3.7, yaw: 0.35 },
+    { x: 1.85, z: -3.45, yaw: -0.4 },
+    { x: -5.3, z: -3.2, yaw: 0.6 },
+    { x: 5.5, z: 2.3, yaw: -0.3 },
+    { x: -2.4, z: 8.2, yaw: 0.25 },
+  ];
+  let signpostsPlaced = 0;
+  for (const cand of signpostCandidates) {
+    if (signpostsPlaced >= 3) break;
+    if (!canPlaceProp(cand, 0.30, 2.7)) continue;
+    signpostsPlaced++;
+    decor.push({ x: cand.x, z: cand.z, radius: 0.34 });
+    kit.anchor = cand;
+    kit.brick(cand.x, 0.07, cand.z, 1, 1, C.road, H / 3, false);
+    kit.box(cand.x, 0.60, cand.z, 0.09, 0.98, 0.09, C.brown, cand.yaw);
+    kit.box(cand.x + Math.cos(cand.yaw) * 0.14, 0.94, cand.z - Math.sin(cand.yaw) * 0.14, 0.44, 0.12, 0.045, C.cream, cand.yaw);
+    kit.box(cand.x + Math.cos(cand.yaw) * 0.34, 0.94, cand.z - Math.sin(cand.yaw) * 0.34, 0.07, 0.10, 0.05, C.blue, cand.yaw);
+    const crossYaw = cand.yaw + Math.PI * 0.48;
+    kit.box(cand.x + Math.cos(crossYaw) * 0.13, 0.77, cand.z - Math.sin(crossYaw) * 0.13, 0.40, 0.12, 0.045, C.ivory, crossYaw);
+    kit.box(cand.x + Math.cos(crossYaw) * 0.31, 0.77, cand.z - Math.sin(crossYaw) * 0.31, 0.07, 0.10, 0.05, C.coral, crossYaw);
+    kit.box(cand.x, 1.12, cand.z, 0.14, 0.06, 0.14, C.sand, cand.yaw);
+    snowSurfaces.add({ x: cand.x, y: 1.15, z: cand.z, width: 0.15, depth: 0.15, anchor: cand });
+    kit.anchor = undefined;
+  }
+
+  // 3. Classic bright red postboxes along road verges.
+  const postboxCandidates: Point[] = [
+    { x: 1.65, z: 3.1 },
+    { x: -1.85, z: -2.95 },
+    { x: 4.3, z: -0.45 },
+    { x: -4.2, z: -0.4 },
+    { x: 2.3, z: 6.1 },
+  ];
+  let postboxesPlaced = 0;
+  for (const cand of postboxCandidates) {
+    if (postboxesPlaced >= 3) break;
+    if (!canPlaceProp(cand, 0.28, 2.7)) continue;
+    postboxesPlaced++;
+    decor.push({ x: cand.x, z: cand.z, radius: 0.32 });
+    kit.anchor = cand;
+    kit.cylinder(cand.x, 0.12, cand.z, 0.28, 0.09, C.black);
+    kit.cylinder(cand.x, 0.42, cand.z, 0.23, 0.52, C.red);
+    kit.box(cand.x, 0.52, cand.z + 0.115, 0.12, 0.035, 0.03, C.ivory);
+    kit.cylinder(cand.x, 0.71, cand.z, 0.27, 0.08, C.navy, undefined, 0.16);
+    snowSurfaces.add({ x: cand.x, y: 0.75, z: cand.z, width: 0.22, depth: 0.22, anchor: cand });
+    kit.anchor = undefined;
+  }
+
+  // 4. Parked miniature brick flower cart & bicycle near plaza/house edges.
+  const cartCandidates: Array<Point & { yaw: number }> = [
+    { x: 3.35, z: 1.85, yaw: -0.25 },
+    { x: -3.2, z: 2.85, yaw: 0.3 },
+    { x: 2.4, z: -4.3, yaw: 0.5 },
+    { x: -4.5, z: -3.6, yaw: -0.4 },
+  ];
+  let cartPlaced = false;
+  let bikePlaced = false;
+  for (const cand of cartCandidates) {
+    if (cartPlaced && bikePlaced) break;
+    if (!canPlaceProp(cand, 0.44, 2.8)) continue;
+    const c = Math.cos(cand.yaw), s = Math.sin(cand.yaw);
+    const local = (lx: number, lz: number) => ({ x: cand.x + c * lx + s * lz, z: cand.z - s * lx + c * lz });
+    decor.push({ x: cand.x, z: cand.z, radius: 0.48 });
+    kit.anchor = cand;
+    if (!cartPlaced) {
+      cartPlaced = true;
+      // Miniature brick flower cart with two wheels, timber bed & blooming studs.
+      for (const lz of [-0.24, 0.24]) {
+        const w = local(-0.08, lz);
+        kit.box(w.x, 0.20, w.z, 0.28, 0.28, 0.06, C.brown, cand.yaw);
+        kit.box(w.x, 0.20, w.z, 0.10, 0.10, 0.08, C.sand, cand.yaw);
+      }
+      const leg = local(0.32, 0);
+      kit.box(leg.x, 0.16, leg.z, 0.06, 0.22, 0.32, C.brown, cand.yaw);
+      kit.box(cand.x, 0.33, cand.z, 0.66, 0.16, 0.42, C.tan, cand.yaw);
+      kit.box(cand.x, 0.43, cand.z, 0.58, 0.08, 0.34, C.leaf, cand.yaw);
+      const blooms: Array<[number, number, string]> = [
+        [-0.18, -0.08, C.coral], [0.0, 0.08, C.yellow], [0.18, -0.06, C.ivory],
+        [-0.08, 0.09, C.red], [0.14, 0.08, C.coral],
+      ];
+      for (const [bx, bz, col] of blooms) {
+        const bp = local(bx, bz);
+        kit.cylinder(bp.x, 0.50, bp.z, 0.13, 0.09, col);
+      }
+      for (const lz of [-0.15, 0.15]) {
+        const h = local(0.45, lz);
+        kit.box(h.x, 0.39, h.z, 0.26, 0.045, 0.045, C.brown, cand.yaw);
+      }
+      snowSurfaces.add({ x: cand.x, y: 0.54, z: cand.z, width: 0.56, depth: 0.36, yaw: cand.yaw, anchor: cand });
+    } else if (!bikePlaced) {
+      bikePlaced = true;
+      // Parked miniature brick bicycle with front wicker basket.
+      for (const lx of [-0.26, 0.26]) {
+        const wp = local(lx, 0);
+        kit.box(wp.x, 0.20, wp.z, 0.26, 0.26, 0.055, C.black, cand.yaw);
+        kit.box(wp.x, 0.20, wp.z, 0.12, 0.12, 0.07, C.roadLight, cand.yaw);
+      }
+      kit.box(cand.x, 0.32, cand.z, 0.46, 0.06, 0.055, C.teal, cand.yaw);
+      const seat = local(-0.12, 0);
+      kit.box(seat.x, 0.42, seat.z, 0.13, 0.05, 0.09, C.brown, cand.yaw);
+      const bar = local(0.22, 0);
+      kit.box(bar.x, 0.43, bar.z, 0.055, 0.18, 0.055, C.ivory, cand.yaw);
+      kit.box(bar.x, 0.51, bar.z, 0.055, 0.05, 0.28, C.ivory, cand.yaw);
+      const basket = local(0.32, 0);
+      kit.box(basket.x, 0.45, basket.z, 0.14, 0.13, 0.16, C.sand, cand.yaw);
+    }
+    kit.anchor = undefined;
+  }
+
+  // 5. Sunny sunflower patch beside the farms.
+  for (const farm of layout.entities.filter(e => e.kind === 'farm')) {
+    const patchCenter = { x: farm.x + farm.width * 0.5 + 0.65, z: farm.z + 0.1 };
+    if (!canPlaceProp(patchCenter, 0.55, 3.2)) continue;
+    decor.push({ x: patchCenter.x, z: patchCenter.z, radius: 0.65 });
+    kit.anchor = patchCenter;
+    const offsets: Array<[number, number, number]> = [
+      [-0.28, -0.22, 0.52], [0.02, -0.18, 0.62], [0.28, -0.10, 0.56],
+      [-0.18, 0.16, 0.58], [0.14, 0.20, 0.66], [0.34, 0.18, 0.50],
+    ];
+    for (const [ox, oz, h] of offsets) {
+      const fx = patchCenter.x + ox, fz = patchCenter.z + oz;
+      kit.cylinder(fx, 0.08 + h * 0.5, fz, 0.055, h, C.green);
+      kit.box(fx + 0.07, 0.08 + h * 0.55, fz, 0.12, 0.04, 0.08, C.leaf);
+      kit.cylinder(fx, 0.08 + h + 0.04, fz, 0.22, 0.07, C.yellow);
+      kit.cylinder(fx, 0.08 + h + 0.085, fz, 0.11, 0.04, C.brown);
+    }
+    kit.anchor = undefined;
+    break;
+  }
+
+  // 6. Mossy woodland stone lanterns & tiny forest mushrooms inside forest groves.
+  let stoneLanternsPlaced = 0;
+  for (const grove of forestRegions) {
+    if (stoneLanternsPlaced >= 2) break;
+    const cx = grove.polygon.reduce((sum, pt) => sum + pt.x, 0) / grove.polygon.length;
+    const cz = grove.polygon.reduce((sum, pt) => sum + pt.z, 0) / grove.polygon.length;
+    const spot = { x: cx, z: cz };
+    if (!inTownOutline(spot, 1.0) || !canPlaceDecor(spot, 0.42, 0.2)) continue;
+    stoneLanternsPlaced++;
+    decor.push({ x: spot.x, z: spot.z, radius: 0.44 });
+    const baseY = knollBaseY(spot);
+    kit.anchor = spot;
+    kit.brick(spot.x, baseY + 0.06, spot.z, 1, 1, C.road, H * 0.7, false);
+    kit.cylinder(spot.x, baseY + 0.34, spot.z, 0.16, 0.38, C.roadLight);
+    kit.box(spot.x, baseY + 0.56, spot.z, 0.30, 0.07, 0.30, C.road);
+    kit.box(spot.x, baseY + 0.78, spot.z, 0.34, 0.08, 0.34, C.moss);
+    kit.cylinder(spot.x, baseY + 0.87, spot.z, 0.18, 0.10, C.road, undefined, 0.06);
+    snowSurfaces.add({ x: spot.x, y: baseY + 0.92, z: spot.z, width: 0.28, depth: 0.28, anchor: spot });
+    kit.anchor = undefined;
+    const lanternCore = new BrickKit(scene, undefined, 'lamp-light');
+    lanternCore.anchor = spot;
+    lanternCore.box(spot.x, baseY + 0.67, spot.z, 0.15, 0.15, 0.15, C.yellow);
+    lamps.push(...lanternCore.flush('forest-lantern'));
+  }
+  let mushroomsPlaced = 0;
+  let mushroomAttempts = 0;
+  while (mushroomsPlaced < (mobile ? 6 : 10) && mushroomAttempts++ < 900 && forestRegions.length > 0) {
+    const grove = forestRegions[mushroomsPlaced % forestRegions.length];
+    const minX = Math.min(...grove.polygon.map(pt => pt.x));
+    const maxX = Math.max(...grove.polygon.map(pt => pt.x));
+    const minZ = Math.min(...grove.polygon.map(pt => pt.z));
+    const maxZ = Math.max(...grove.polygon.map(pt => pt.z));
+    const spot = { x: minX + ecologyRand() * (maxX - minX), z: minZ + ecologyRand() * (maxZ - minZ) };
+    if (!pointInPolygon(spot, grove.polygon) || !inTownOutline(spot, 0.8) || !canPlaceDecor(spot, 0.26, 0.14)) continue;
+    mushroomsPlaced++;
+    decor.push({ x: spot.x, z: spot.z, radius: 0.26 });
+    const baseY = knollBaseY(spot);
+    const redCap = mushroomsPlaced % 2 === 0;
+    kit.anchor = spot;
+    for (const [ox, oz, scale] of [[0, 0, 1], [0.13, 0.08, 0.72]] as const) {
+      kit.cylinder(spot.x + ox, baseY + 0.12 * scale, spot.z + oz, 0.055 * scale, 0.14 * scale, C.ivory);
+      kit.cylinder(spot.x + ox, baseY + 0.21 * scale, spot.z + oz, 0.16 * scale, 0.085 * scale, redCap ? C.red : C.cream, undefined, 0.07 * scale);
+      if (redCap) kit.cylinder(spot.x + ox, baseY + 0.255 * scale, spot.z + oz, 0.045 * scale, 0.02, C.ivory);
+    }
+    kit.anchor = undefined;
+  }
   type TreeArchetype = 'oak' | 'pine' | 'broad';
   function tree(x:number,z:number,size:number,autumn:boolean,archetype:TreeArchetype) {
     const baseY = knollBaseY({ x, z });

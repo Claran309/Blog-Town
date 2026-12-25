@@ -12,9 +12,11 @@ export type TownHudProps = {
   onOpenArticle: (id: string) => void;
   hasHamlet: boolean;
   hasDiary: boolean;
+  hasCompanions: boolean;
   onGlideCenter: () => void;
   onGlideHamlet: () => void;
   onGlideDiary: () => void;
+  onGlideCompanions: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetCamera: () => void;
@@ -75,9 +77,11 @@ export default function TownHud({
   onOpenArticle,
   hasHamlet,
   hasDiary,
+  hasCompanions,
   onGlideCenter,
   onGlideHamlet,
   onGlideDiary,
+  onGlideCompanions,
   onZoomIn,
   onZoomOut,
   onResetCamera,
@@ -247,6 +251,11 @@ export default function TownHud({
           {hasDiary && (
             <button type="button" className="town-hud-btn" onClick={onGlideDiary}>
               短日记
+            </button>
+          )}
+          {hasCompanions && (
+            <button type="button" className="town-hud-btn" onClick={onGlideCompanions}>
+              伙伴
             </button>
           )}
         </div>

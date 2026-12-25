@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import { createTownLayout } from '../data/town-layout';
 import { friendLinks, siteConfig } from '../config/site';
 import { sortedDiaryEntries } from '../data/town-diary';
+import { townCompanions } from '../data/town-companions';
 import { createMarkdownResources } from './markdown-embeds';
 import { renderArticleMarkdown } from './markdown';
 import type { PostMediaItem, SearchEntry, TownPost, TownPostContent, TownPostSummary } from '../scene/brick-town/types';
@@ -99,7 +100,7 @@ const buildSiteData = async () => {
     posts,
     contents,
     searchIndex,
-    layout: createTownLayout(siteConfig.townSeed, posts, friendLinks, sortedDiaryEntries()),
+    layout: createTownLayout(siteConfig.townSeed, posts, friendLinks, sortedDiaryEntries(), [...townCompanions]),
   };
 };
 

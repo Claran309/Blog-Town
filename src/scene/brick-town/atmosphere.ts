@@ -10,6 +10,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import { SEASON_PROFILES, type Season } from '../../data/town-seasons';
 import { daylightStep } from '../../data/town-daylight';
+import type { Point, TownCompanionEnclave } from '../../data/town-layout';
 import { GROUND_Y, type buildHouse } from './buildings';
 import { worldEdgeVisibility } from './edge-reveal';
 import { BrickKit, COLORS as C, COURSE as H, STUD as S } from './kit';
@@ -20,6 +21,7 @@ type AtmosphereContext = {
   scene: Scene;
   world: ReturnType<typeof buildWorld>;
   houses: ReturnType<typeof buildHouse>[];
+  companions?: TownCompanionEnclave;
   seed: string;
   mobile: boolean;
 };
@@ -28,6 +30,7 @@ export type AtmosphereTickState = {
   season: Season;
   night: number;
   reducedMotion: boolean;
+  guardPos?: Point | null;
 };
 
 function createRadialGlowTexture(scene: Scene, size = 64) {
@@ -85,7 +88,75 @@ function buildRowboat(scene: Scene, index: number, x: number, z: number, yaw: nu
   return { root, meshes, baseX: x, baseZ: z, baseYaw: yaw, phase: index * 2.1 + 0.7 };
 }
 
-export function createTownAtmosphere({ scene, world, houses, seed, mobile }: AtmosphereContext) {
+function buildWaterLily(scene: Scene, index: number, x: number, z: number, yaw: number, hasBlossom: boolean, mobile: boolean) {
+  const root = new TransformNode(`atmosphere:lily:${index}`, scene);
+  root.position.set(x, 0.012, z);
+  root.rotation.set(0, yaw, 0);
+  const kit = new BrickKit(scene, root, 'atmosphere-lily', !mobile);
+  kit.cylinder(0, 0, 0, 0.34, 0.028, C.leaf);
+  kit.cylinder(0.22, -0.002, 0.14, 0.22, 0.024, C.green);
+  if (hasBlossom) {
+    kit.cylinder(-0.02, 0.032, 0.01, 0.12, 0.045, index % 2 === 0 ? '#f4a4b8' : C.ivory);
+    kit.cylinder(-0.02, 0.06, 0.01, 0.055, 0.025, C.yellow);
+  }
+  const meshes = kit.flush(`atmosphere:lily:${index}`);
+  for (const mesh of meshes) {
+    mesh.isPickable = false;
+    mesh.receiveShadows = true;
+  }
+  return { root, meshes, baseX: x, baseZ: z, phase: index * 1.45 + 0.5 };
+}
+
+function buildSeagull(scene: Scene, index: number, mobile: boolean) {
+  const root = new TransformNode(`atmosphere:seagull:${index}`, scene);
+  const bodyKit = new BrickKit(scene, root, 'atmosphere-seagull', !mobile);
+  bodyKit.box(0, 0, 0, 0.13, 0.10, 0.34, C.ivory);
+  bodyKit.box(0, 0.02, 0.21, 0.09, 0.08, 0.11, C.ivory);
+  bodyKit.box(0, 0.01, 0.29, 0.045, 0.035, 0.08, C.yellow);
+  bodyKit.box(0, 0.01, -0.20, 0.11, 0.04, 0.09, C.black);
+  const bodyMeshes = bodyKit.flush(`atmosphere:seagull-body:${index}`);
+
+  const leftWing = new TransformNode(`atmosphere:seagull-lw:${index}`, scene);
+  leftWing.parent = root;
+  leftWing.position.set(-0.06, 0.03, 0.02);
+  const lwKit = new BrickKit(scene, leftWing, 'atmosphere-seagull', !mobile);
+  lwKit.box(-0.14, 0, 0, 0.28, 0.035, 0.14, C.ivory);
+  lwKit.box(-0.34, -0.015, -0.02, 0.18, 0.03, 0.11, C.roadLight);
+  lwKit.box(-0.45, -0.025, -0.03, 0.08, 0.025, 0.08, C.black);
+  const lwMeshes = lwKit.flush(`atmosphere:seagull-lw:${index}`);
+
+  const rightWing = new TransformNode(`atmosphere:seagull-rw:${index}`, scene);
+  rightWing.parent = root;
+  rightWing.position.set(0.06, 0.03, 0.02);
+  const rwKit = new BrickKit(scene, rightWing, 'atmosphere-seagull', !mobile);
+  rwKit.box(0.14, 0, 0, 0.28, 0.035, 0.14, C.ivory);
+  rwKit.box(0.34, -0.015, -0.02, 0.18, 0.03, 0.11, C.roadLight);
+  rwKit.box(0.45, -0.025, -0.03, 0.08, 0.025, 0.08, C.black);
+  const rwMeshes = rwKit.flush(`atmosphere:seagull-rw:${index}`);
+
+  const meshes = [...bodyMeshes, ...lwMeshes, ...rwMeshes];
+  for (const mesh of meshes) {
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+  }
+  root.setEnabled(false);
+  return {
+    root,
+    leftWing,
+    rightWing,
+    meshes,
+    centerX: index === 0 ? -4.2 : 1.8,
+    centerZ: index === 0 ? -0.8 : 2.2,
+    radiusX: index === 0 ? 10.2 : 12.6,
+    radiusZ: index === 0 ? 8.2 : 9.4,
+    altitude: index === 0 ? 8.8 : 10.1,
+    speed: index === 0 ? 0.19 : -0.15,
+    phase: index * 2.4 + 0.6,
+    flapSpeed: index === 0 ? 5.1 : 4.4,
+  };
+}
+
+export function createTownAtmosphere({ scene, world, houses, companions, seed, mobile }: AtmosphereContext) {
   const rand = randomFor(`${seed}:atmosphere`);
   const boatLampColor = Color3.FromHexString('#ffc266');
   const disposables: Array<{ dispose(): void }> = [];
@@ -229,8 +300,116 @@ export function createTownAtmosphere({ scene, world, houses, seed, mobile }: Atm
     });
   }
 
-  function tick(_dt: number, elapsed: number, state: AtmosphereTickState) {
-    const { season, night, reducedMotion } = state;
+  // 5. Night Guard Moving Warm Ground Light Pool.
+  const guardPoolMaterial = new StandardMaterial('atmosphere:guard-light-pool', scene);
+  guardPoolMaterial.disableLighting = true;
+  guardPoolMaterial.emissiveTexture = poolTexture;
+  guardPoolMaterial.opacityTexture = poolTexture;
+  guardPoolMaterial.emissiveColor = Color3.FromHexString('#ffd075');
+  guardPoolMaterial.alphaMode = Engine.ALPHA_ADD;
+  guardPoolMaterial.disableDepthWrite = true;
+  guardPoolMaterial.backFaceCulling = false;
+  guardPoolMaterial.alpha = 0;
+  disposables.push(guardPoolMaterial);
+
+  const guardPool = CreatePlane('atmosphere:guard-pool', { size: 3.1 }, scene);
+  guardPool.rotation.x = Math.PI / 2;
+  guardPool.position.set(0, GROUND_Y + 0.04, 0);
+  guardPool.material = guardPoolMaterial;
+  guardPool.isPickable = false;
+  guardPool.receiveShadows = false;
+  guardPool.setEnabled(false);
+  disposables.push(guardPool);
+  excludeFromGlow.push(guardPool);
+  let guardPoolReady = false;
+  let guardPoolX = 0;
+  let guardPoolZ = 0;
+
+  // 6. Rising translucent bubble particles above dafeiyu's companion pond.
+  const dafeiyuPond = companions?.houses.find((house) => house.id === 'dafeiyu')?.pond;
+  const bubbleMaterial = new StandardMaterial('atmosphere:pond-bubble', scene);
+  bubbleMaterial.diffuseColor = Color3.FromHexString('#eefaff');
+  bubbleMaterial.emissiveColor = Color3.FromHexString('#bae6fd');
+  bubbleMaterial.specularColor = Color3.FromHexString('#ffffff');
+  bubbleMaterial.disableDepthWrite = true;
+  bubbleMaterial.alpha = 0.76;
+  disposables.push(bubbleMaterial);
+
+  const bubbleCount = mobile ? 6 : 8;
+  const pondBubbles: Array<{
+    mesh: Mesh;
+    ox: number;
+    oz: number;
+    offset: number;
+    speed: number;
+    wobble: number;
+    baseScale: number;
+  }> = [];
+  if (dafeiyuPond) {
+    for (let i = 0; i < bubbleCount; i++) {
+      const bubble = CreateSphere(`atmosphere:pond-bubble:${i}`, { segments: 5, diameter: 0.088 }, scene);
+      bubble.material = bubbleMaterial;
+      bubble.isPickable = false;
+      bubble.receiveShadows = false;
+      bubble.setEnabled(false);
+      disposables.push(bubble);
+      excludeFromGlow.push(bubble);
+      const angle = (i * Math.PI * 2) / bubbleCount + rand() * 0.5;
+      const dist = 0.08 + rand() * 0.30;
+      pondBubbles.push({
+        mesh: bubble,
+        ox: Math.cos(angle) * dist,
+        oz: Math.sin(angle) * dist,
+        offset: i / bubbleCount + rand() * 0.08,
+        speed: 0.42 + rand() * 0.18,
+        wobble: 0.055 + rand() * 0.05,
+        baseScale: 0.72 + rand() * 0.48,
+      });
+    }
+  }
+  let pondBurst = 0;
+  let bubbleClock = 0;
+
+  // 7. Spring/Summer river water lilies (auto-hidden in autumn & winter ice).
+  const lilySpots: Point[] = [];
+  const maxLilies = mobile ? 4 : 6;
+  for (const tile of world.waterTiles) {
+    if (lilySpots.length >= maxLilies) break;
+    if (Math.abs(tile.x) > 15.5 || Math.abs(tile.z) > 14.5) continue;
+    if (world.bridge && Math.hypot(tile.x - world.bridge.x, tile.z - world.bridge.z) < 2.8) continue;
+    if (world.boatAnchors.some((boat) => Math.hypot(tile.x - boat.x, tile.z - boat.z) < 2.1)) continue;
+    if (lilySpots.some((other) => Math.hypot(tile.x - other.x, tile.z - other.z) < 2.5)) continue;
+    if (rand() > 0.24) continue;
+    lilySpots.push(tile);
+  }
+  const waterLilies = lilySpots.map((spot, index) => {
+    const lily = buildWaterLily(scene, index, spot.x, spot.z, rand() * Math.PI * 2, index % 3 !== 2, mobile);
+    for (const mesh of lily.meshes) {
+      excludeFromGlow.push(mesh);
+      disposables.push(mesh);
+    }
+    disposables.push(lily.root);
+    return lily;
+  });
+
+  // 8. 1-2 circling pixel/brick seagulls soaring over the river & town during daytime.
+  const seagullCount = mobile ? 1 : 2;
+  const seagulls = Array.from({ length: seagullCount }, (_, index) => {
+    const gull = buildSeagull(scene, index, mobile);
+    for (const mesh of gull.meshes) {
+      excludeFromGlow.push(mesh);
+      disposables.push(mesh);
+    }
+    disposables.push(gull.leftWing, gull.rightWing, gull.root);
+    return gull;
+  });
+
+  function burstPondBubbles() {
+    pondBurst = 1;
+  }
+
+  function tick(dt: number, elapsed: number, state: AtmosphereTickState) {
+    const { season, night, reducedMotion, guardPos } = state;
     const frozen = SEASON_PROFILES[season].waterVariant === 'frozen';
 
     // 1. Light pools
@@ -308,10 +487,104 @@ export function createTownAtmosphere({ scene, world, houses, seed, mobile }: Atm
       const pulse = 0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * fly.blinkSpeed + fly.phase * 2.1), 2);
       fly.mesh.visibility = pulse * fireflyStrength * reveal;
     }
+
+    // 5. Night guard moving warm ground light pool
+    if (night > 0.04 && guardPos) {
+      const blend = reducedMotion || !guardPoolReady ? 1 : 1 - Math.exp(-dt * 10);
+      guardPoolX = guardPoolReady ? guardPoolX + (guardPos.x - guardPoolX) * blend : guardPos.x;
+      guardPoolZ = guardPoolReady ? guardPoolZ + (guardPos.z - guardPoolZ) * blend : guardPos.z;
+      guardPoolReady = true;
+      const reveal = worldEdgeVisibility(scene, guardPoolX, 0, guardPoolZ);
+      const showGuardPool = reveal > 0.02;
+      guardPool.setEnabled(showGuardPool);
+      if (showGuardPool) {
+        guardPool.position.set(guardPoolX, GROUND_Y + 0.04, guardPoolZ);
+        const flicker = reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(elapsed * 3.1);
+        guardPoolMaterial.alpha = night * 0.72 * flicker * reveal;
+      }
+    } else {
+      guardPool.setEnabled(false);
+      guardPoolMaterial.alpha = 0;
+      guardPoolReady = false;
+    }
+
+    // 6. Rising translucent bubbles above dafeiyu's companion pond
+    if (dafeiyuPond && pondBubbles.length > 0) {
+      if (pondBurst > 0) {
+        pondBurst = reducedMotion ? 0 : Math.max(0, pondBurst - dt / 1.8);
+      }
+      const winterPace = frozen ? 0.65 : 1;
+      if (!reducedMotion) {
+        bubbleClock += dt * winterPace * (1 + pondBurst * 2.1);
+      }
+      const pondReveal = worldEdgeVisibility(scene, dafeiyuPond.x, 0, dafeiyuPond.z);
+      const showBubbles = pondReveal > 0.05;
+      bubbleMaterial.alpha = 0.74 + pondBurst * 0.22;
+      const glowTint = 0.72 + pondBurst * 0.28;
+      bubbleMaterial.emissiveColor.set(0.72 * glowTint, 0.90 * glowTint, 1.0 * glowTint);
+      for (let i = 0; i < pondBubbles.length; i++) {
+        const b = pondBubbles[i];
+        b.mesh.setEnabled(showBubbles);
+        if (!showBubbles) continue;
+        if (reducedMotion) {
+          const u = ((i + 0.35) / pondBubbles.length) % 1;
+          b.mesh.position.set(dafeiyuPond.x + b.ox, 0.14 + u * 0.62, dafeiyuPond.z + b.oz);
+          b.mesh.scaling.setAll(b.baseScale * (0.75 + u * 0.35));
+          b.mesh.visibility = 0.65 * pondReveal;
+        } else {
+          const u = (bubbleClock * b.speed + b.offset) % 1;
+          const fadeIn = Math.min(1, u / 0.14);
+          const fadeOut = Math.pow(1 - u, 1.35);
+          const scale = b.baseScale * (0.55 + u * 0.68) * (1 + pondBurst * 0.34);
+          b.mesh.position.set(
+            dafeiyuPond.x + b.ox + Math.sin(elapsed * 2.4 + b.offset * 9.0) * b.wobble,
+            0.12 + u * 0.88,
+            dafeiyuPond.z + b.oz + Math.cos(elapsed * 2.0 + b.offset * 7.5) * b.wobble,
+          );
+          b.mesh.scaling.setAll(scale);
+          b.mesh.visibility = fadeIn * fadeOut * (0.78 + pondBurst * 0.22) * pondReveal;
+        }
+      }
+    }
+
+    // 7. Spring/Summer water lilies on calm river tiles
+    const liliesSeason = (season === 'spring' || season === 'summer') && !frozen;
+    for (const lily of waterLilies) {
+      const reveal = worldEdgeVisibility(scene, lily.baseX, 0, lily.baseZ);
+      const show = liliesSeason && reveal > 0.05;
+      lily.root.setEnabled(show);
+      if (!show) continue;
+      for (const mesh of lily.meshes) mesh.visibility = reveal;
+      lily.root.position.y = reducedMotion ? 0.012 : 0.012 + Math.sin(elapsed * 1.2 + lily.phase) * 0.008;
+    }
+
+    // 8. Daytime circling pixel/brick seagulls
+    const dayFactor = 1 - daylightStep(0.35, 0.75, night);
+    const showGulls = dayFactor > 0.02;
+    for (const gull of seagulls) {
+      gull.root.setEnabled(showGulls);
+      if (!showGulls) continue;
+      const t = reducedMotion ? gull.phase : elapsed * gull.speed + gull.phase;
+      const x = gull.centerX + Math.cos(t) * gull.radiusX;
+      const z = gull.centerZ + Math.sin(t) * gull.radiusZ + Math.sin(t * 2) * 1.4;
+      const vx = -Math.sin(t) * gull.radiusX * gull.speed;
+      const vz = (Math.cos(t) * gull.radiusZ + Math.cos(t * 2) * 2.8) * gull.speed;
+      const y = gull.altitude + (reducedMotion ? 0 : Math.sin(elapsed * 0.85 + gull.phase) * 0.35);
+      gull.root.position.set(x, y, z);
+      gull.root.rotation.set(0, Math.atan2(vx, vz), reducedMotion ? 0 : (gull.speed > 0 ? 0.14 : -0.14));
+      const flapCycle = reducedMotion ? 0.12 : Math.sin(elapsed * gull.flapSpeed + gull.phase);
+      const glideMod = reducedMotion ? 1 : 0.45 + 0.55 * Math.max(0, Math.sin(elapsed * 0.55 + gull.phase));
+      const wingAngle = flapCycle * 0.42 * glideMod;
+      gull.leftWing.rotation.z = wingAngle;
+      gull.rightWing.rotation.z = -wingAngle;
+      const reveal = worldEdgeVisibility(scene, x, 0, z);
+      for (const mesh of gull.meshes) mesh.visibility = dayFactor * Math.max(0.25, reveal);
+    }
   }
 
   return {
     excludeFromGlow,
+    burstPondBubbles,
     tick,
     dispose() {
       for (const item of disposables) item.dispose();

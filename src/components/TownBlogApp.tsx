@@ -11,6 +11,7 @@ import type {
 import type { ArticleSection } from '../lib/markdown';
 import TownLoading from './TownLoading';
 import TownHud from './TownHud';
+import CompanionWhisper from './CompanionWhisper';
 import SidebarImage from './SidebarImage';
 import { requestTownFonts } from '../lib/town-fonts';
 import { loadTownLayout, primeTownLayout } from '../lib/town-layout-client';
@@ -23,7 +24,8 @@ import { DiaryReadingCard, DiaryTag } from './DiaryOverlays';
 import type { LightboxImage } from './ImageLightbox';
 import { usePageViews } from './useViewCounts';
 import { friendLinks, siteConfig, type FriendLink } from '../config/site';
-import type { TownLayout } from '../data/town-layout';
+import type { TownCompanionId, TownLayout } from '../data/town-layout';
+import { getTownCompanion, townCompanions } from '../data/town-companions';
 import { getSeasonForDate, SEASON_ORDER, SEASON_PROFILES, type Season } from '../data/town-seasons';
 import { diaryEntries, sortedDiaryEntries } from '../data/town-diary';
 
@@ -72,6 +74,8 @@ type TownStageProps = TownSceneProps & {
   onCycleWeather: () => void;
   onToggleQuality: () => void;
   onCloseTouchPreview: () => void;
+  companionWhisperOpen?: boolean;
+  onDismissCompanion?: () => void;
   onSceneReady: () => void;
   onSceneError: () => void;
 };
@@ -95,6 +99,8 @@ function TownStage({
   onCycleWeather,
   onToggleQuality,
   onCloseTouchPreview,
+  companionWhisperOpen,
+  onDismissCompanion,
   onSceneReady,
   onSceneError,
   ...sceneProps
@@ -135,23 +141,43 @@ function TownStage({
           onOpenArticle={onOpenArticle}
           hasHamlet={Boolean(sceneProps.layout?.hamlet)}
           hasDiary={Boolean(sceneProps.layout?.diary)}
-          onGlideCenter={() => sceneRef.current?.panToPoint(0, 0, 1.9)}
+          hasCompanions={Boolean(sceneProps.layout?.companions)}
+          onGlideCenter={() => {
+            onDismissCompanion?.();
+            sceneRef.current?.panToPoint(0, 0, 1.9);
+          }}
           onGlideHamlet={() => {
+            onDismissCompanion?.();
             const hamlet = sceneProps.layout?.hamlet;
             if (hamlet) sceneRef.current?.panToPoint(hamlet.center.x, hamlet.center.z, 1.65);
           }}
           onGlideDiary={() => {
+            onDismissCompanion?.();
             const diary = sceneProps.layout?.diary;
             if (diary) sceneRef.current?.panToPoint(diary.x, diary.z, 1.55);
           }}
-          onZoomIn={() => sceneRef.current?.zoomBy(0.32)}
-          onZoomOut={() => sceneRef.current?.zoomBy(-0.32)}
-          onResetCamera={() => sceneRef.current?.resetCamera()}
+          onGlideCompanions={() => {
+            onDismissCompanion?.();
+            const companions = sceneProps.layout?.companions;
+            if (companions) sceneRef.current?.panToPoint(companions.center.x, companions.center.z, 1.72);
+          }}
+          onZoomIn={() => {
+            onDismissCompanion?.();
+            sceneRef.current?.zoomBy(0.32);
+          }}
+          onZoomOut={() => {
+            onDismissCompanion?.();
+            sceneRef.current?.zoomBy(-0.32);
+          }}
+          onResetCamera={() => {
+            onDismissCompanion?.();
+            sceneRef.current?.resetCamera();
+          }}
           weatherMode={weatherMode}
           onCycleWeather={onCycleWeather}
           qualityMode={qualityMode}
           onToggleQuality={onToggleQuality}
-          touchPreviewOpen={Boolean(touchPost || touchPlaceId)}
+          touchPreviewOpen={Boolean(touchPost || touchPlaceId || companionWhisperOpen)}
           ready={settled}
         />
       )}
@@ -397,6 +423,35 @@ export default function TownBlogApp({
   const [openDiaryId, setOpenDiaryId] = useState<string>();
   const [openDiaryTarget, setOpenDiaryTarget] = useState<TownTarget>();
   const [cardAnchor, setCardAnchor] = useState<SceneAnchor>();
+  const [activeCompanionId, setActiveCompanionId] = useState<TownCompanionId>();
+  const [companionQuoteIndex, setCompanionQuoteIndex] = useState(0);
+  const [companionWhisperVisible, setCompanionWhisperVisible] = useState(false);
+  const [companionAnchor, setCompanionAnchor] = useState<SceneAnchor>();
+  const companionRevealTimer = useRef<number | undefined>(undefined);
+  const companionRestoreView = useRef<(() => void) | undefined>(undefined);
+  const companionVisitTokenRef = useRef(0);
+
+  const clearCompanionRevealTimer = useCallback(() => {
+    window.clearTimeout(companionRevealTimer.current);
+    companionRevealTimer.current = undefined;
+  }, []);
+
+  const closeCompanionWhisper = useCallback(
+    (restoreCamera = true) => {
+      companionVisitTokenRef.current += 1;
+      clearCompanionRevealTimer();
+      setCompanionWhisperVisible(false);
+      setActiveCompanionId(undefined);
+      setCompanionAnchor(undefined);
+      townSceneRef.current?.cancelFocus();
+      const restore = companionRestoreView.current;
+      companionRestoreView.current = undefined;
+      if (restoreCamera) restore?.();
+    },
+    [clearCompanionRevealTimer],
+  );
+
+  useEffect(() => () => clearCompanionRevealTimer(), [clearCompanionRevealTimer]);
 
   useEffect(() => {
     try {
@@ -631,6 +686,7 @@ export default function TownBlogApp({
   const diaryOrder = useMemo(() => sortedDiaryEntries(), []);
   const openDiaryIndex = openDiaryId ? diaryOrder.findIndex((entry) => entry.id === openDiaryId) : -1;
   const openDiaryEntryData = openDiaryIndex >= 0 ? diaryOrder[openDiaryIndex] : undefined;
+  const activeCompanionMeta = activeCompanionId ? getTownCompanion(activeCompanionId) : undefined;
   const sidebarModal = isMobile && mobileSidebarOpen;
   const highlightCategory = previewCategory ?? activeCategory;
   const highlightTag = previewTag ?? activeTag;
@@ -717,7 +773,14 @@ export default function TownBlogApp({
       if (event.key === 'Escape') {
         if (document.querySelector('.image-lightbox-backdrop')) return;
         pendingArticle.current = undefined;
-        townSceneRef.current?.cancelFocus();
+        if (companionRestoreView.current || companionRevealTimer.current !== undefined) {
+          closeCompanionWhisper(true);
+        } else {
+          setCompanionWhisperVisible(false);
+          setActiveCompanionId(undefined);
+          setCompanionAnchor(undefined);
+          townSceneRef.current?.cancelFocus();
+        }
         pendingPlace.current = undefined;
         setSearchOpen(false);
         inputRef.current?.blur();
@@ -749,8 +812,67 @@ export default function TownBlogApp({
       pendingPlace.current = undefined;
       setOpenDiaryId(undefined);
       setOpenDiaryTarget(undefined);
+      clearCompanionRevealTimer();
+      companionRestoreView.current = undefined;
+      setCompanionWhisperVisible(false);
+      setActiveCompanionId(undefined);
+      setCompanionAnchor(undefined);
     }
-  }, [navigation]);
+  }, [clearCompanionRevealTimer, navigation]);
+
+  // Dismiss companion whisper naturally when dragging or zooming the canvas.
+  // Empty-ground clicks are handled deterministically via runtime's onSelectEmpty.
+  useEffect(() => {
+    if (!activeCompanionId) return;
+    const canvas = document.querySelector<HTMLCanvasElement>('.brick-town-host canvas');
+    if (!canvas) return;
+    let downPoint: { x: number; y: number; moved: boolean } | undefined;
+    const onCanvasWheel = () => closeCompanionWhisper(false);
+    const onCanvasDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      downPoint = { x: event.clientX, y: event.clientY, moved: false };
+    };
+    const onCanvasMove = (event: PointerEvent) => {
+      if (!downPoint || downPoint.moved) return;
+      if (Math.hypot(event.clientX - downPoint.x, event.clientY - downPoint.y) > 7) {
+        downPoint.moved = true;
+        closeCompanionWhisper(false);
+      }
+    };
+    const onCanvasUp = () => {
+      downPoint = undefined;
+    };
+    canvas.addEventListener('wheel', onCanvasWheel, { passive: true });
+    canvas.addEventListener('pointerdown', onCanvasDown);
+    canvas.addEventListener('pointermove', onCanvasMove);
+    canvas.addEventListener('pointerup', onCanvasUp);
+    canvas.addEventListener('pointercancel', onCanvasUp);
+    return () => {
+      canvas.removeEventListener('wheel', onCanvasWheel);
+      canvas.removeEventListener('pointerdown', onCanvasDown);
+      canvas.removeEventListener('pointermove', onCanvasMove);
+      canvas.removeEventListener('pointerup', onCanvasUp);
+      canvas.removeEventListener('pointercancel', onCanvasUp);
+    };
+  }, [activeCompanionId, closeCompanionWhisper]);
+
+  // Re-project companion whisper anchor on viewport resize or desktop sidebar collapse.
+  useEffect(() => {
+    if (!activeCompanionId) return;
+    const target: TownTarget = { kind: 'place', id: `companion:${activeCompanionId}` };
+    const refresh = () => {
+      const next = townSceneRef.current?.getTargetAnchor(target);
+      if (next) setCompanionAnchor(next);
+    };
+    const rafId = window.requestAnimationFrame(refresh);
+    const settleTimer = window.setTimeout(refresh, 260);
+    window.addEventListener('resize', refresh);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+      window.removeEventListener('resize', refresh);
+    };
+  }, [activeCompanionId, sidebarCollapsed]);
 
   const cancelPlace = () => {
     pendingPlace.current = undefined;
@@ -810,6 +932,7 @@ export default function TownBlogApp({
   const navigate = (nextSurface: MainSurface, postId?: string, hash?: string) => {
     navigateTo(nextSurface, postId, hash);
     cancelPlace();
+    closeCompanionWhisper(false);
     townSceneRef.current?.cancelFocus();
     setMobileSidebarOpen(false);
     setTouchTarget(undefined);
@@ -827,6 +950,7 @@ export default function TownBlogApp({
     if (fromTown && camera) preFocusCameraRef.current = camera;
     const entry = { id, camera };
     cancelPlace();
+    closeCompanionWhisper(false);
     void loadArticle(id).catch(() => {});
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
@@ -940,6 +1064,80 @@ export default function TownBlogApp({
   const onResolveTargetAnchor = (target: TownTarget, anchor: SceneAnchor) => {
     if (hoveredTarget?.kind === target.kind && hoveredTarget.id === target.id) setHoverAnchor(anchor);
     if (openDiaryTarget?.kind === target.kind && openDiaryTarget.id === target.id) setCardAnchor(anchor);
+    if (activeCompanionId && target.kind === 'place' && target.id === `companion:${activeCompanionId}`) {
+      setCompanionAnchor(anchor);
+    }
+  };
+  const visitCompanion = (id: TownCompanionId, isNeighborStep = false) => {
+    const meta = getTownCompanion(id);
+    if (!meta) return;
+    companionVisitTokenRef.current += 1;
+    const visitToken = companionVisitTokenRef.current;
+    clearCompanionRevealTimer();
+    cancelPlace();
+    setOpenDiaryId(undefined);
+    setOpenDiaryTarget(undefined);
+    setTouchTarget(undefined);
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    setMobileSidebarOpen(false);
+    if (!isNeighborStep && !companionRestoreView.current) {
+      const camera = getTownCamera();
+      if (camera) companionRestoreView.current = townSceneRef.current?.captureReturnView(camera);
+    }
+    setCompanionWhisperVisible(false);
+    setActiveCompanionId(id);
+    setCompanionQuoteIndex(0);
+    townSceneRef.current?.pulseCompanion(id);
+
+    const placeId = `companion:${id}`;
+    const reveal = () => {
+      if (visitToken !== companionVisitTokenRef.current) return;
+      const settled = townSceneRef.current?.getTargetAnchor({ kind: 'place', id: placeId });
+      if (settled) setCompanionAnchor(settled);
+      if (reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setCompanionWhisperVisible(true);
+        return;
+      }
+      companionRevealTimer.current = window.setTimeout(() => {
+        if (visitToken !== companionVisitTokenRef.current) return;
+        const fresh = townSceneRef.current?.getTargetAnchor({ kind: 'place', id: placeId });
+        if (fresh) setCompanionAnchor(fresh);
+        setCompanionWhisperVisible(true);
+      }, 380);
+    };
+
+    const started = townSceneRef.current?.focusPlace(
+      placeId,
+      reveal,
+      () => {
+        if (visitToken !== companionVisitTokenRef.current) return;
+        clearCompanionRevealTimer();
+        setCompanionWhisperVisible(false);
+        setActiveCompanionId(undefined);
+        setCompanionAnchor(undefined);
+        companionRestoreView.current = undefined;
+      },
+      2.05,
+    );
+    if (!started) {
+      const house = resolvedLayout?.companions?.houses.find((item) => item.id === id);
+      if (house) townSceneRef.current?.panToPoint(house.x, house.z, 2.05);
+      reveal();
+    }
+  };
+  const handleNextCompanionQuote = () => {
+    if (!activeCompanionId) return;
+    const meta = getTownCompanion(activeCompanionId);
+    if (!meta || meta.quotes.length === 0) return;
+    setCompanionQuoteIndex((index) => (index + 1) % meta.quotes.length);
+    townSceneRef.current?.pulseCompanion(activeCompanionId);
+  };
+  const handleNextCompanion = () => {
+    if (!activeCompanionId) return;
+    const currentIndex = townCompanions.findIndex((item) => item.id === activeCompanionId);
+    const next = townCompanions[(currentIndex + 1) % townCompanions.length];
+    if (next) visitCompanion(next.id, true);
   };
   const openExplore = (panel: 'categories' | 'tags' | 'friends') => {
     setTouchTarget(undefined);
@@ -952,6 +1150,20 @@ export default function TownBlogApp({
     if (panel === 'friends') setSidebarPanel('friends');
   };
   const selectSceneTarget = (target: TownTarget, pointerType?: string) => {
+    if (target.kind === 'place' && target.id.startsWith('companion:')) {
+      const companion = getTownCompanion(target.id);
+      if (companion) {
+        if (companion.id === activeCompanionId && companionWhisperVisible) {
+          townSceneRef.current?.pulseCompanion(companion.id);
+        } else {
+          visitCompanion(companion.id, Boolean(activeCompanionId));
+        }
+      }
+      return;
+    }
+    if (activeCompanionId) {
+      closeCompanionWhisper(false);
+    }
     if (target.kind === 'diary') {
       setTouchTarget(undefined);
       setHoveredTarget(undefined);
@@ -977,6 +1189,7 @@ export default function TownBlogApp({
       navigate('diary');
       return;
     }
+    closeCompanionWhisper(false);
     const target: TownTarget = { kind: 'diary', id };
     setOpenDiaryId(id);
     setOpenDiaryTarget(target);
@@ -992,6 +1205,7 @@ export default function TownBlogApp({
     townSceneRef.current?.focusDiary(next.id, () => {});
   };
   const openMobileSidebar = () => {
+    closeCompanionWhisper(false);
     setHoveredTarget(undefined);
     setHoverAnchor(undefined);
     setTouchTarget(undefined);
@@ -1472,6 +1686,9 @@ export default function TownBlogApp({
                   onHoverTarget={onHoverTarget}
                   onResolveTargetAnchor={onResolveTargetAnchor}
                   onSelectTarget={selectSceneTarget}
+                  onSelectEmpty={() => {
+                    if (activeCompanionId) closeCompanionWhisper(true);
+                  }}
                   sceneRef={townSceneRef}
                   posts={posts}
                   sortedPosts={sortedPosts}
@@ -1497,6 +1714,8 @@ export default function TownBlogApp({
                   hoverAnchor={hoverAnchor}
                   touchPost={touchPost}
                   touchPlaceId={touchPlaceId}
+                  companionWhisperOpen={Boolean(activeCompanionId)}
+                  onDismissCompanion={() => closeCompanionWhisper(false)}
                   onCloseTouchPreview={() => setTouchTarget(undefined)}
                 />
               ) : layoutError ? (
@@ -1667,7 +1886,23 @@ export default function TownBlogApp({
         </div>
       )}
 
-      <PlaceTooltip id={hoveredPlaceId} anchor={placeAnchor} layout={resolvedLayout} />
+      <PlaceTooltip
+        id={activeCompanionId && hoveredPlaceId === `companion:${activeCompanionId}` ? undefined : hoveredPlaceId}
+        anchor={placeAnchor}
+        layout={resolvedLayout}
+      />
+
+      {surface === 'town' && activeCompanionMeta && (
+        <CompanionWhisper
+          companion={activeCompanionMeta}
+          quoteIndex={companionQuoteIndex}
+          anchor={companionAnchor}
+          visible={companionWhisperVisible}
+          onNextQuote={handleNextCompanionQuote}
+          onNextCompanion={handleNextCompanion}
+          onClose={() => closeCompanionWhisper(true)}
+        />
+      )}
 
       {surface === 'town' && !openDiaryId && (
         <DiaryTag
@@ -2057,17 +2292,31 @@ function SearchDropdown({
 
 function PlaceTooltip({ id, anchor, layout }: { id?: string; anchor?: SceneAnchor; layout?: TownLayout }) {
   if (!id || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return null;
-  const width = 264;
+  const companion = id.startsWith('companion:') ? getTownCompanion(id) : undefined;
+  const width = companion ? 200 : 264;
   const left = Math.max(12, Math.min(anchor.x + 16, window.innerWidth - width - 12));
-  const top = Math.max(76, Math.min(anchor.y + 16, window.innerHeight - 170));
+  const top = Math.max(76, Math.min(anchor.y + 16, window.innerHeight - (companion ? 92 : 170)));
   return (
-    <div className="town-tooltip town-place-tooltip" role="status" style={{ left, top }}>
+    <div
+      className={`town-tooltip town-place-tooltip ${companion ? 'is-companion-nameplate' : ''}`}
+      role="status"
+      style={{ left, top }}
+    >
       <PlaceSummary id={id} layout={layout} />
     </div>
   );
 }
 
 function PlaceSummary({ id, layout }: { id: string; layout?: TownLayout }) {
+  const companion = id.startsWith('companion:') ? getTownCompanion(id) : undefined;
+  if (companion) {
+    return (
+      <div className="place-tooltip-companion">
+        <i className="place-tooltip-companion-dot" style={{ backgroundColor: companion.accent }} aria-hidden="true" />
+        <strong>{companion.houseName}</strong>
+      </div>
+    );
+  }
   const friend = friendLinks.find((item) => `friend:${item.id}` === id);
   const feature = layout?.features?.find((item) => item.id === id);
   if (!friend && !feature) return null;
