@@ -1,6 +1,6 @@
 # Handoff — Claran's Blog（小镇版）
 
-最后更新：2026-11-26
+最后更新：2026-12-25
 
 ## 工作区
 
@@ -17,12 +17,30 @@
 - 生产分支：`personal/claran-latest`，push 后 Vercel 自动部署（项目 `claran-town`）。
 - 2026-11-21 已合并 `upstream/main` 至 `6fe869a`：同步搜索输入法、悬停光标修复，并按上游精简验证套件。
 - 2026-11-26 已合并 `upstream/main` 至 `cba4150`：同步边缘揭示、太阳光照、风车旋转、行人/门禁/加载动效、统一 target 交互和新的 About 页；保留公告牌、本地 About 文案和 Upstash 计数。
+- 2026-12-25 已合并 PR #1（`3e39dce`，Milestone 1）：WebP 图片瘦身、3D 场景保活、共享 `town-layout.json`、统一编辑风 CSS 与阅读体验升级、短日记 SPA 与 About 留言板恢复、多模态音视频支持。
 - 裸域 `claran-blog.work` 308 跳转到 `www`。
 - 经典版旧站：`https://classic.claran-blog.work/`（Vercel 项目 `claran-classic`，分支 `classic`）。
 - Twikoo 评论沿用旧站数据，`/about/` 留言板用 `commentPath="/about"`。
 - GTM `GTM-KRX3XGVH` 已验证；Clarity `tjr3vkhj8i` 仍需在后台确认。
 
-## 本轮完成（2026-11-19）
+## Milestone 1 已完成（2026-12-25，PR #1 `3e39dce`）
+
+- **图片瘦身与缓存头**：新增 `scripts/optimize-images.mjs`（支持 `--dry-run`），将 `public/images/` 下大体积 PNG/JPG 批量转 WebP 并同步重写文章引用，静态图片体积从 **48 MB → 7.8 MB**；在 `vercel.json` 增加静态资源强缓存头。
+- **3D 场景保活与共享布局**：切页（文章 / 档案 / 短日记 / 关于）时保留已挂载的 Babylon.js 3D 小镇实例，返回小镇免重载；通过构建期生成的 `/data/town-layout.json` 共享布局数据，避免各页面重复内联布局 JSON。
+- **统一编辑风 CSS 与 Windows 排版**：统一全站卡片、边框、留白与明暗对比度，修正 Windows 环境下可读字号下限（`>= 12px`）。
+- **档案与文章阅读体验升级**：档案页卡片新增字数与阅读元信息；文章页升级为宽幅带框阅读卡片，内置代码块一键复制按钮与正文图片点击灯箱（Lightbox）。
+- **短日记 SPA 与 About 留言板恢复**：短日记 `/diary/` 接入应用内 SPA 切换（与小镇公告牌联动）；`/about/` 恢复 Twikoo 留言板（保持 `commentPath="/about"` 与旧站互通）。
+- **多模态媒体支持**：文章 Frontmatter 新增 `media` 字段（`video` / `audio` / `bilibili`），正文支持 `![[bilibili:BV...|标题]]` 按需点击加载以及本地/外链 `![[file.mp4]]` / `![[file.mp3]]`（`preload="none"`），`src/data/town-diary.ts` 扩展可选 `videos` / `audios` 字段。
+
+## Milestone 2 进行中 / 新增（2026-12-25）
+
+- **构建期自动 OG 社交分享卡片（`1200×630` PNG）**：
+  - 新增 `src/pages/og/site.png.ts`（站点/档案/短日记/关于默认卡）与 `src/pages/og/[id].png.ts`（每篇文章独立生成分享卡，含封面裁切圆角卡片、站点徽章、分类/系列标签、标题摘要与日期字数统计）。
+  - 使用 `sharp` + 运行时自动解包 `node_modules/@ibm/plex-sans-sc` 中的 WOFF1 字体为 TTF（缓存于 `os.tmpdir()`）并通过 Pango `fontfile` 渲染全部中英文文字，确保 Windows 与无中文字体的 Vercel Linux 构建环境均 100% 清晰无豆腐块。
+  - `src/layouts/TownAppPage.astro` 已接入 `og:image` / `twitter:image`（指向 `/og/<id>.png` 与 `/og/site.png`）并补充 `og:image:width="1200"` / `og:image:height="630"`。
+- **3D 场景视觉与 HUD 升级**：同步推进小镇材质着色器、光照氛围、地形细节与交互 HUD 体验优化。
+
+## 历史记录：初始小镇功能（2026-11-19）
 
 ### 阶段 0：地标与地块
 
@@ -116,7 +134,7 @@ npx astro preview stop
 - `tmp-*.png`、`scripts/.tmp-*.mjs`、`output/` 已加入 `.gitignore`，不要提交。
 - 阅读量从接入当天开始计数，不继承经典站历史数据。
 - 项目页面（ClaranCloudDisk / ClaranAIM）仍未做。
-- 图片体验优化只做了 `loading="lazy"` + 尺寸声明，尚未接 Astro 图片管线。
+- 已完成 `public/images/` 批量 WebP 压缩（`scripts/optimize-images.mjs`）与 `loading="lazy"`，暂未接入 Astro 运行时图片管线（静态直出更贴合当前 SPA + 3D 架构）。
 
 ## 协作约定（重要）
 

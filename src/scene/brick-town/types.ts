@@ -53,6 +53,8 @@ export type TownPost = TownPostSummary & {
 export type SceneAnchor = { x: number; y: number };
 export type TownCameraPose = { x: number; y: number; z: number; zoom: number };
 export type TownTarget = { kind: 'post' | 'place' | 'diary'; id: string };
+export type TownWeatherMode = 'auto' | 'clear' | 'precip';
+export type TownQualityMode = 'standard' | 'high';
 
 export type TownSceneProps = {
   posts: TownPostSummary[];
@@ -66,6 +68,8 @@ export type TownSceneProps = {
   guidePostId?: string;
   colorMode: 'day' | 'night';
   season: Season;
+  weatherMode?: TownWeatherMode;
+  qualityMode?: TownQualityMode;
   reducedMotion: boolean;
   onHoverTarget: (target?: TownTarget, anchor?: SceneAnchor) => void;
   onResolveTargetAnchor: (target: TownTarget, anchor: SceneAnchor) => void;

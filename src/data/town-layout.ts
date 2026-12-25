@@ -428,8 +428,8 @@ const DIARY_LANE_END_PAD = 2.0;
 const DIARY_LANE_STEP = 1.9;
 const DIARY_MAX_BOARDS = 9;
 const DIARY_ARCHIVE_OFFSET = 1.9;
-const DIARY_ARCHIVE_STEP = 0.9;
-const DIARY_ARCHIVE_TILT = 0.21;
+const DIARY_ARCHIVE_STEP = 1.45;
+const DIARY_ARCHIVE_TILT = 0.03;
 
 /** One civic notice board beside the windmill, used in `single` mode. */
 export const DIARY_SINGLE_BOARD = { x: -1.2, z: 4.3, width: 1.62, depth: 0.70 } as const;
@@ -579,7 +579,7 @@ export const createTownDiaryDistrict = (
     const column = index % 2;
     const row = Math.floor(index / 2);
     const along = Math.min(lineLength - 1.0, archiveStart - column * DIARY_ARCHIVE_STEP);
-    const across = DIARY_ROW_OFFSET + DIARY_ARCHIVE_OFFSET + row * 0.78;
+    const across = DIARY_ROW_OFFSET + DIARY_ARCHIVE_OFFSET + row * 1.15;
     const x = DIARY_LINE_ORIGIN.x + lineUx * along + normalX * across;
     const z = DIARY_LINE_ORIGIN.z + lineUz * along + normalZ * across;
     return {
@@ -588,7 +588,7 @@ export const createTownDiaryDistrict = (
       z: Number(z.toFixed(3)),
       width: DIARY_BOARD_WIDTH,
       depth: DIARY_BOARD_DEPTH,
-      rotation: (index % 2 ? 1 : -1) * 0.31,
+      rotation: (index % 2 ? 1 : -1) * 0.08,
       tilt: DIARY_ARCHIVE_TILT,
       accent: index % 4,
       form: 'board',

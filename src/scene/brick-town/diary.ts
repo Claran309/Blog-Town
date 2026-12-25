@@ -12,23 +12,24 @@ export function buildDiaryBoard(scene: Scene, board: TownDiaryBoard, mobile = fa
   const id = `diary-board:${board.id}`;
   const scale = Math.max(1, Math.round((board.width / 1.1) * 10) / 10);
   root.scaling.setAll(scale);
-  const aged = board.state === 'old' || board.state === 'archived';
+  const aged = board.state === 'old';
+  const archived = board.state === 'archived';
 
   kit.brick(0, 0, 0, 3, 2, aged ? C.tan : C.roadLight, H / 3, false, id);
   kit.brick(0, H / 3, 0, 2, 1, aged ? C.brown : C.sand, H * 0.6, true, id);
   const postTop = H / 3 + H * 0.6;
 
   let anchorY = 0;
-  if (board.state === 'archived') anchorY = drawArchived(kit, id, postTop);
+  if (archived) anchorY = drawArchived(kit, id, postTop);
   else if (board.state === 'old') anchorY = drawAged(kit, id, postTop);
   else if (board.state === 'mid') anchorY = drawMid(kit, id, postTop, board);
   else anchorY = drawFresh(kit, id, postTop, board);
 
-  const weeds = board.state === 'new' ? 0 : board.state === 'mid' ? 4 : 8;
+  const weeds = board.state === 'new' ? 0 : archived ? 2 : board.state === 'mid' ? 4 : 6;
   for (let index = 0; index < weeds; index += 1) {
-    const angle = (index / weeds) * Math.PI * 2;
-    const radius = 0.34 + (index % 2) * 0.06;
-    kit.cylinder(Math.cos(angle) * radius, H / 3 + 0.1 + (index % 3) * 0.06, Math.sin(angle) * radius, 0.11, 0.12, index % 2 ? C.moss : C.leaf, id);
+    const angle = (index / Math.max(1, weeds)) * Math.PI * 2 + (archived ? 0.6 : 0);
+    const radius = archived ? 0.56 : 0.34 + (index % 2) * 0.06;
+    kit.cylinder(Math.cos(angle) * radius, H / 3 + 0.09 + (index % 2) * 0.04, Math.sin(angle) * radius, 0.10, 0.10, index % 2 ? C.moss : C.leaf, id);
   }
   if (board.state === 'new' || board.state === 'mid') {
     for (const side of [-1, 1]) {
@@ -42,10 +43,11 @@ export function buildDiaryBoard(scene: Scene, board: TownDiaryBoard, mobile = fa
     }
   }
 
-  const lampLit = board.state === 'new' || board.state === 'mid';
-  kit.box(0, postTop + 2.02, 0.10, 0.10, 0.10, 0.14, C.black, 0, id);
-  kit.box(0, postTop + 1.90, 0.15, 0.14, 0.16, 0.14, lampLit ? C.yellow : '#3a3a30', 0, id, lampLit);
-  if (board.state === 'archived') kit.cylinder(0.42, H / 3 + 0.06, 0.34, 0.14, 0.13, '#3a3a30', id);
+  if (!archived) {
+    const lampLit = board.state === 'new' || board.state === 'mid';
+    kit.box(0, postTop + 2.02, 0.10, 0.10, 0.10, 0.14, C.black, 0, id);
+    kit.box(0, postTop + 1.90, 0.15, 0.14, 0.16, 0.14, lampLit ? C.yellow : '#3a3a30', 0, id, lampLit);
+  }
 
   const meshes = kit.flush(`diary-board:${board.id}`);
   for (const mesh of meshes) mesh.metadata = { ...mesh.metadata, diaryId: board.id };
@@ -111,17 +113,42 @@ function drawAged(kit: BrickKit, id: string, postTop: number): number {
 }
 
 function drawArchived(kit: BrickKit, id: string, postTop: number): number {
+  // Miniature vintage archive kiosk / reading booth: tidy sand & ivory framed
+  // display case, pitched teal/navy awning roof, warm lantern, and parchment notes.
   for (const side of [-1, 1]) {
-    kit.box(side * 0.44, postTop + 0.88, 0, 0.12, 1.82, 0.12, C.brown, 0, id);
-    kit.box(side * 0.44, postTop + 1.84, 0, 0.16, 0.07, 0.16, C.tan, 0, id);
+    kit.box(side * 0.48, postTop + 0.10, 0.04, 0.16, 0.20, 0.24, C.tan, 0, id);
+    kit.box(side * 0.48, postTop + 0.96, 0.04, 0.11, 1.66, 0.12, C.sand, 0, id);
+    // Shallow booth side walls frame the archive display cleanly.
+    kit.box(side * 0.50, postTop + 1.24, 0.08, 0.06, 0.78, 0.26, C.ivory, 0, id);
   }
-  kit.box(0, postTop + 1.32, -0.02, 1.08, 0.70, 0.05, '#cbb896', 0, id);
-  for (const y of [1.04, 1.28, 1.52]) kit.box(0, postTop + y, -0.06, 1.06, 0.13, 0.06, '#b6a27e', 0, id);
-  kit.box(0.16, postTop + 1.14, -0.10, 0.34, 0.24, 0.02, C.ivory, 0.12, id);
-  kit.box(0.16, postTop + 1.30, -0.11, 0.02, 0.14, 0.02, C.navy, 0, id);
-  kit.box(-0.55, H / 3 + 0.16, 0.18, 0.42, 0.32, 0.38, C.tan, 0.2, id);
-  kit.box(-0.52, H / 3 + 0.44, 0.20, 0.34, 0.26, 0.32, C.brown, -0.12, id);
-  return postTop + 1.95;
+  // Framed display cabinet facing forward (+z).
+  kit.box(0, postTop + 1.26, -0.02, 1.12, 0.78, 0.08, C.sand, 0, id);
+  kit.box(0, postTop + 1.26, 0.03, 1.00, 0.66, 0.03, C.ivory, 0, id);
+  kit.box(0, postTop + 1.26, 0.055, 0.90, 0.56, 0.02, '#efe4cc', 0, id);
+  // Small reading ledge with a miniature archive ledger folio.
+  kit.box(0, postTop + 0.86, 0.14, 1.06, 0.07, 0.24, C.tan, 0, id);
+  kit.box(-0.28, postTop + 0.92, 0.16, 0.24, 0.05, 0.16, C.navy, 0.08, id);
+  kit.box(-0.28, postTop + 0.96, 0.16, 0.21, 0.035, 0.14, C.cream, -0.04, id);
+  // Neatly pinned vintage parchment notes.
+  pinnedNotes(kit, id, postTop + 1.26, [
+    { x: -0.25, y: 0.10, roll: -0.04, w: 0.26, h: 0.22, color: C.ivory },
+    { x: 0.04, y: 0.12, roll: 0.02, w: 0.24, h: 0.24, color: C.cream },
+    { x: 0.28, y: 0.02, roll: -0.03, w: 0.22, h: 0.20, color: C.ivory },
+    { x: -0.04, y: -0.14, roll: 0.03, w: 0.34, h: 0.15, color: '#e9d8b4' },
+  ]);
+  // Pitched teal & navy awning roof overhanging to shelter the reading booth.
+  kit.box(0, postTop + 1.84, -0.04, 1.24, 0.11, 0.22, C.navy, 0, id);
+  for (let stripe = 0; stripe < 5; stripe += 1) {
+    const sx = (stripe - 2) * 0.24;
+    const stripeColor = stripe % 2 === 0 ? C.teal : C.navy;
+    kit.box(sx, postTop + 1.77, 0.11, 0.23, 0.08, 0.20, stripeColor, 0, id);
+    kit.box(sx, postTop + 1.69, 0.24, 0.23, 0.07, 0.16, stripeColor, 0, id);
+  }
+  kit.box(0, postTop + 1.92, -0.04, 1.18, 0.05, 0.10, C.ivory, 0, id);
+  // Warm amber reading lantern tucked beneath the front awning eave.
+  kit.box(0, postTop + 1.66, 0.19, 0.09, 0.07, 0.09, C.black, 0, id);
+  kit.box(0, postTop + 1.56, 0.19, 0.12, 0.14, 0.12, C.yellow, 0, id, true);
+  return postTop + 2.08;
 }
 
 function pinnedNotes(kit: BrickKit, id: string, centerY: number, notes: { x: number; y: number; roll: number; w: number; h: number; color: string }[]): void {
