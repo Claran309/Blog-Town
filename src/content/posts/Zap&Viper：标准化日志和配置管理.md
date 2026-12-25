@@ -64,7 +64,7 @@ func prod() {
 **example模式**下，格式是json，并且字段只有level和msg
 
 **prod模式**下，格式也是json，多一个时间和函数位置字段，生产环境上用json格式的日志更方便排查
-![Zap1.png](/images/albums/blogAlbum/Zap1.png)
+![Zap1.png](/images/albums/blogAlbum/Zap1.webp)
 ### 日志级别
 
 ```go
@@ -110,7 +110,7 @@ logger.Info("dev this is info")
 
 使用 `Slog := logger.Sugar()`得到Logger的Slog
 
-![Zap2.png](/images/albums/blogAlbum/Zap2.png)
+![Zap2.png](/images/albums/blogAlbum/Zap2.webp)
 
 ### 结构化日志
 
@@ -125,7 +125,7 @@ logger.Info("this is info",
 )
 ```
 
-![Zap3.png](/images/albums/blogAlbum/Zap3.png)
+![Zap3.png](/images/albums/blogAlbum/Zap3.webp)
 
 ## 自定义解码器
 对于更深层级的Zap使用，我们会用到**自定义解码器**，允许我们对Zap默认解码器的内部进行**配置和功能修改**
@@ -185,7 +185,7 @@ func dev() {
 ```
 
 此时日志等级的输出效果被美化
-![Zap4.png](/images/albums/blogAlbum/Zap4.png)
+![Zap4.png](/images/albums/blogAlbum/Zap4.webp)
 
 ### 自定义日志输出
 通过自定义**Encoder**，对原始日志行进行字符串方法处理
@@ -240,7 +240,7 @@ func dev() {
 
 效果预览
 
-![Zap5.png](/images/albums/blogAlbum/Zap5.png)
+![Zap5.png](/images/albums/blogAlbum/Zap5.webp)
 
 ### 全局日志
 有些时候想要在应用程序的任何地方都可以直接使用的日志实例，就需要用到**全局日志**
@@ -437,7 +437,7 @@ func InitLogManager(appName string, logPath string) {
 
 效果预览
 
-![Zap6.png](/images/albums/blogAlbum/Zap6.png)
+![Zap6.png](/images/albums/blogAlbum/Zap6.webp)
 
 ## 使用标准
 在后端web项目中，应当对**主程序的开始/结束**，**路由的注册**，**路由的请求开始/结束**，**缓存的命中信息**，以及**所有的错误触发点**进行日志写入，并搭配合理的错误抛出机制，快速定位错误来源
@@ -446,7 +446,7 @@ func InitLogManager(appName string, logPath string) {
 
 项目日志示例：
 
-![Zap7.png](/images/albums/blogAlbum/Zap7.png)
+![Zap7.png](/images/albums/blogAlbum/Zap7.webp)
 
 # Viper
 Viper则是配置管理的万能钥匙，支持**多种配置源管理**和**动态热更新**

@@ -73,7 +73,7 @@ func main() {
 # Channel
 channel就是不同线程间传输数据的通道
 
-![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包1.png)
+![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包1.webp)
 
 这就涉及到了Go的设计哲学💡：
 > **"不要通过共享内存来通信,而要通过通信来共享内存"**
@@ -142,7 +142,7 @@ fmt.Println(<-ch)  // 3
 select用于同时监听多个channel，用default实现非阻塞操作
 
 在select内部可以包含多个channel case，哪个channel先准备好，哪个case就先执行
-![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包2.png)
+![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包2.webp)
 
 比如：超时控制：
 ```go
@@ -301,7 +301,7 @@ func main() {
 于是，我们可以使用 `sync.Mutex` 互斥锁保护共享资源
 
 `sync.Mutex` 可以保护数据同时只被一项进程读写：
-![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包3.png)
+![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包3.webp)
 
 核心方法：
 ```go
@@ -504,4 +504,4 @@ func main() {
 ```
 
 ## 总结
-![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包4.png)
+![](/images/albums/blogAlbum/Go-并发：Go，Channel&sync包4.webp)

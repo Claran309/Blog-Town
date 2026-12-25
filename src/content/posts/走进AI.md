@@ -203,7 +203,7 @@ RAG 的核心思想是：**让 LLM 在回答问题时，先从外部知识库中
 
 - **生成（Generation）**：将检索到的知识片段与原始问题一起送入LLM，生成基于事实的答案
 
-![](/images/albums/blogAlbum/rag.png)
+![](/images/albums/blogAlbum/rag.webp)
 
 **[RAG工作原理详解：11张图带你吃透RAG完整工作流程](https://blog.csdn.net/m0_48891301/article/details/156265899)**
 
@@ -213,9 +213,9 @@ RAG 的核心思想是：**让 LLM 在回答问题时，先从外部知识库中
 
 MCP （Model Context Protocol，模型上下文协议）定义了应用程序和 AI 模型之间交换上下文信息的方式。这使得开发者能够**以一致的方式将各种数据源、工具和功能连接到 AI 模型**（一个中间协议层），就像 USB-C 让不同设备能够通过相同的接口连接一样。MCP 的目标是创建一个通用标准，使 AI 应用程序的开发和集成变得更加简单和统一
 
-![](/images/albums/blogAlbum/mcp.png)
+![](/images/albums/blogAlbum/mcp.webp)
 
-![](/images/albums/blogAlbum/mcp2.png)
+![](/images/albums/blogAlbum/mcp2.webp)
 
 
 更详细的讲解可以学习这篇文章：**[MCP (Model Context Protocol)，一篇就够了](https://zhuanlan.zhihu.com/p/29001189476)**
@@ -232,7 +232,7 @@ MCP （Model Context Protocol，模型上下文协议）定义了应用程序和
 
 所以我们也可以说，**Agent = 模型（Model）+ Harness**，Harness就是围绕模型这个大脑搭的一切——工具、连接、环境、流程、管控
 
-![](/images/albums/blogAlbum/harness.png)
+![](/images/albums/blogAlbum/harness.webp)
 
 **[Harness到底是什么？](https://zhuanlan.zhihu.com/p/2024269041427072886)**
 
@@ -293,7 +293,7 @@ description: 每日站会助手。自动总结昨日完成、今日计划、阻�
 这就是Skill的核心设计理念：**把经验用文本写下来，让AI按规则执行**
 
 由此：
-![](/images/albums/blogAlbum/skill.png)
+![](/images/albums/blogAlbum/skill.webp)
 
 **[Skill到底是什么？从「同事.skill」爆火说起](https://cloud.tencent.com/developer/article/2654880)**
 

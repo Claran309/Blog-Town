@@ -106,13 +106,13 @@ xtt聚餐因为有点社恐没去，我也不好意思主动请缨😭😭😭�
 不过搬家也是临时租的房子，还是同小区，甚至同栋的，所以对我其实也没啥大影响，顶多就是刚刚布置好的房间又要没了，跟我美好的房间说拜拜😭😭😭
 
 记录一下费尽心思搞的舒适区~!
-![](/images/albums/blogAlbum/d84.jpg)
+![](/images/albums/blogAlbum/d84.webp)
 
-![](/images/albums/blogAlbum/d81.jpg)
+![](/images/albums/blogAlbum/d81.webp)
 
 ![](/images/albums/blogAlbum/d82.jpg)
 
-![](/images/albums/blogAlbum/d83.jpg)
+![](/images/albums/blogAlbum/d83.webp)
 
 ## 神经
 **这一块主要是对平常的突发奇想或者若有感触的产出和时不时的发电的即时记录，跟写博客的时候无关**

@@ -200,6 +200,6 @@ handler:
 将具体实现实例，注入到需要它们接口的业务组件中（如将 userRepository实例传递给 userService）。
 
 ## 实例
-![](/images/albums/blogAlbum/Go-rule1.png)
+![](/images/albums/blogAlbum/Go-rule1.webp)
 
 [Demo](https://github.com/Claran309/Go-Demo-Login_And_Register)

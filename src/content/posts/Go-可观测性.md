@@ -46,10 +46,10 @@ Trace由Span（跨度）和TraceContext（跨度上下文）两个部分组成�
 TraceContext（跟踪上下文）是一种用于在分布式系统中传递跟踪信息的标准格式。TraceContext包含了跟踪ID（Trace ID）、跨度ID（Span ID）、父级跨度ID（Parent Span ID）等属性，用于跨越多个服务和跨度的信息传递
 
 每次请求都会产生一条Trace，用于记录该请求的信息和流程，该次Trace下请求的每个操作单元都是一条Span，这样我们就可以知道每个请求的链路流程
-![](/images/albums/blogAlbum/observability1.png)
+![](/images/albums/blogAlbum/observability1.webp)
 
 为每个Span加上parentIP或者时间戳等信息后，我们就形成了一条完整链路追踪链
-![](/images/albums/blogAlbum/observability2.png)
+![](/images/albums/blogAlbum/observability2.webp)
 
 ### Span
 **Span是一个Trace下的操作单元**，表示应用程序中的一个操作或事件，例如HTTP请求、数据库查询或RPC调用等
@@ -178,7 +178,7 @@ Grafana是一个可以将几乎所有可观测数据和组件统合到一个可�
 
 ### 工具整合
 那么在项目中，我们完整的可观测性链路呈以下关系：
-![](/images/albums/blogAlbum/observability10.jpg)
+![](/images/albums/blogAlbum/observability10.webp)
 
 # 实践学习
 接下来，我们开始学习在项目里实现完整的可观测性
@@ -1015,7 +1015,7 @@ Kibana:**[http://localhost:5601](http://localhost:5601)**
 > 左侧菜单栏：`Stack Manager -> Data -> Index Management`
 
 此处我们应该看到我们对service被监控：
-![](/images/albums/blogAlbum/obser1.png)
+![](/images/albums/blogAlbum/obser1.webp)
 
 随后我们添加数据源：
 
@@ -1024,12 +1024,12 @@ Kibana:**[http://localhost:5601](http://localhost:5601)**
 > 选择需要监控的服务，服务列表位于右侧
 
 添加好数据源后，我们返回主页面，在左侧菜单栏`discover`里就能看到我们对服务日志了：
-![](/images/albums/blogAlbum/obser2.png)
+![](/images/albums/blogAlbum/obser2.webp)
 
 我们可以使用KQL（Kibana查询语句）对日志进行筛选和查找
 
 比如，我们可以使用`level :"error"`查找Level为ERROR级别的日志条目：
-![](/images/albums/blogAlbum/obser3.png)
+![](/images/albums/blogAlbum/obser3.webp)
 
 至此，ELK就算完成了
 
@@ -1040,10 +1040,10 @@ Kibana:**[http://localhost:5601](http://localhost:5601)**
 Prometheus: http://localhost:8084
 
 成功的Prometheus指标监控：
-![](/images/albums/blogAlbum/observability4.png)
+![](/images/albums/blogAlbum/observability4.webp)
 Prometheus监控`otel-collector`和自身两个Job
 
-![](/images/albums/blogAlbum/observability3.png)
+![](/images/albums/blogAlbum/observability3.webp)
 我们可以输入在程序中注册的指标名查看指标数据
 
 > Prometheus有时会自动转义指标名，如在指标名前加`otel-`前缀
@@ -1054,11 +1054,11 @@ Jaeger: http://localhost:8085
 进入Jaeger Web UI后，我们对`user-service`的`trace`进行查找
 
 成功的Jaeger Trace：
-![](/images/albums/blogAlbum/observability5.png)
+![](/images/albums/blogAlbum/observability5.webp)
 
 我们可以看到Trace里呈父子关系的Span：`rpc-handler-service-dao`
 
-![](/images/albums/blogAlbum/observability6.png)
+![](/images/albums/blogAlbum/observability6.webp)
 也可以查看span的详细数据
 
 ### Grafana
@@ -1069,11 +1069,11 @@ Grafana: http://localhost:8086
 初始账号/密码：admin/admin123
 
 进入Grafana后，我们要新添加数据源：在Connections-Data Sources中搜索并添加Prometheus、Jaeger和ElasticSearch（可选），并使用容器内docker网络连接`http://prometheus:9090`和`http://jaeger:16686`、`http://elasticsearch:9200`
-![](/images/albums/blogAlbum/observability7.png)
+![](/images/albums/blogAlbum/observability7.webp)
 
 添加好数据源后，我们便可以在Explore里进行Metrics和Tracing的检测
-![](/images/albums/blogAlbum/observability9.png)
-![](/images/albums/blogAlbum/observability8.png)
+![](/images/albums/blogAlbum/observability9.webp)
+![](/images/albums/blogAlbum/observability8.webp)
 
 另外，我们还可以在Dashboard里创建仪表盘或使用别人的仪表盘模板，美化或系统换资源监控界面
 

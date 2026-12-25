@@ -24,7 +24,7 @@ coverAlt: 随笔.6：被同届小登们吓哭
 而且力扣也有段时间没刷了🥲都是我告诉自己不用着急的锅🥲
 
 在猫神和cyjj博客都看到了这样一句话，简直是人生座右铭的程度口牙😭
-![猫神博客.png](/images/albums/blogAlbum/猫神博客.png)
+![猫神博客.png](/images/albums/blogAlbum/猫神博客.webp)
  
 目前打算先把突发奇想的一个网盘Demo写完，希望大概到月底能弄完吧😭应该能用来当寒假考核作业吧qwq
 

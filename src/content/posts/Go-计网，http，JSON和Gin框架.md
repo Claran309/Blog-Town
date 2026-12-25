@@ -24,11 +24,11 @@ coverAlt: 初入Web编程：计网，http，JSON和Gin框架
 - **网络层** - 处理网络间路由和寻址，将数据从源主机发送到目的主机。核心协议是IP协议。
 - **传输层** - 负责端到端的通信，确保数据可靠传输。主要协议有TCP（可靠连接）和UDP（无连接服务）。
 - **应用层** - 最上层，直接面向用户应用程序，提供网络服务接口。常见协议包括HTTP（用于网页浏览）、FTP（文件传输）、DNS（域名解析）等。
-![](/images/albums/blogAlbum/Go-Web1.png)
+![](/images/albums/blogAlbum/Go-Web1.webp)
 
 ## Socket协议
 ### 服务器监听及响应的过程
-![](/images/albums/blogAlbum/Go-Web2.png)
+![](/images/albums/blogAlbum/Go-Web2.webp)
 
 socket : 创建网络通讯起点（监听嵌套字）
 
@@ -584,7 +584,7 @@ func LoggerMiddleware() gin.HandlerFunc {
 - go.mod：依赖管理
 
 例如：
-![](/images/albums/blogAlbum/Go-Web3.png)
+![](/images/albums/blogAlbum/Go-Web3.webp)
 
 # 使用Postman测试API接口
 postman是一款便捷的用于测试api接口的工具，可向url发送post/get等多种type的数据
@@ -592,6 +592,6 @@ postman是一款便捷的用于测试api接口的工具，可向url发送post/ge
 这部分很简单，用一次就会了
 
 如：
-![](/images/albums/blogAlbum/Go-Web4.png)
+![](/images/albums/blogAlbum/Go-Web4.webp)
 该操作向 `http://localhost:8080/regitser` 发送了表单数据：`username=Claran&password=chr070309&email=big_fell_sans@163.com`数据
 并得到返回JSON数据：`{"status":200,"msg":"User registered successfully"}` 

@@ -48,7 +48,7 @@ Cookie 是一种在客户端存储数据的技术，它是由服务器发送给�
 3. 数据可以被轻易查看
 
 #### 流程图
-![](/images/albums/blogAlbum/Go-JWT1.jpg)
+![](/images/albums/blogAlbum/Go-JWT1.webp)
 
 ### session
 
@@ -60,7 +60,7 @@ session 由服务端创建
 每一个客户端与服务端连接，服务端都会为该客户端创建一个 session，并将 session 的唯一标识 sessionId 通过设置 Set-Cookie 头的方式响应给客户端，客户端将 sessionId 存到 cookie 中。
 
 #### 流程图
-![](/images/albums/blogAlbum/Go-JWT2.jpg)
+![](/images/albums/blogAlbum/Go-JWT2.webp)
 
 ## token
 
@@ -95,7 +95,7 @@ token通常由三个部分组成：标头、有效载荷、签名
 5. 客户端每次发起请求的时候需要把 token 放到请求的 Header 里传给服务端
 6. 服务端收到请求，然后去验证客户端请求里面带着的 token ，如果验证成功，就向客户端返回请求的数据
 
-![](/images/albums/blogAlbum/Go-JWT3.jpg)
+![](/images/albums/blogAlbum/Go-JWT3.webp)
 
 ### Refresh Token
 
@@ -121,9 +121,9 @@ JWT 的声明一般被用来在身份提供者和服务提供者间传递被认�
 因为数字签名的存在，这些传递的信息是可信的。
 
 ### 流程图
-![](/images/albums/blogAlbum/Go-JWT4.jpg)
+![](/images/albums/blogAlbum/Go-JWT4.webp)
 
-![](/images/albums/blogAlbum/Go-JWT6.jpg)
+![](/images/albums/blogAlbum/Go-JWT6.webp)
 
 ### 组成
 - **JWT 生成示例：**
@@ -143,7 +143,7 @@ JWT 的声明一般被用来在身份提供者和服务提供者间传递被认�
   }
   ```
 
-![](/images/albums/blogAlbum/Go-JWT5.jpg)
+![](/images/albums/blogAlbum/Go-JWT5.webp)
 
 - **生成的 JWT：**
 
@@ -430,6 +430,6 @@ Demo：[Github](https://github.com/Claran309/Go-Demo-Login_And_Register)
 Article：[My-Blog](https://www.claran-blog.work/2025/11/04/Go-Demo%EF%BC%9A%E7%94%A8%E6%88%B7%E6%B3%A8%E5%86%8C%E4%B8%8E%E7%99%BB%E5%BD%95%E7%B3%BB%E7%BB%9F/)
 
 使用Postman测试api后：
-![](/images/albums/blogAlbum/Go-Web6.png)
+![](/images/albums/blogAlbum/Go-Web6.webp)
 
-![](/images/albums/blogAlbum/Go-Web7.png)
+![](/images/albums/blogAlbum/Go-Web7.webp)

@@ -239,7 +239,7 @@ func (r *Registry) keepAlive(ctx context.Context) {
 #### KeepAlive
 上述代码中，`client.KeepAlive`会返回一个通道，etcd会**定期**（通常为ttl的1/3，可配置）**往通道发送健康检查信号并自动续期**，我们就需要异步goroutine持续监听该通道来接受该信号并检查服务健康状态
 
-![](/images/albums/blogAlbum/etcd.jpg)
+![](/images/albums/blogAlbum/etcd.webp)
 
 #### Metadata
 另一方面，在服务实例增加**服务元数据**，可以支持均衡**负载机制**等功能的拓展，在服务被发现时可以根据元数据进行一定策略的服务实例选择，更细致的部分在服务治理再细嗦

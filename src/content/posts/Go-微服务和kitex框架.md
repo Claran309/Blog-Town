@@ -22,7 +22,7 @@ coverAlt: 分布式基础：微服务理论（gRPC）和kitex框架
 区别于单体架构，微服务是一种**分布式架构**模式
 
 ### 单体架构
-![](/images/albums/blogAlbum/microservice1.png)
+![](/images/albums/blogAlbum/microservice1.webp)
 **单体架构就是数据库，缓存等一系列组件都在一台机器上面开发，运行和部署的架构**
 
 单体应用的优点
@@ -32,19 +32,19 @@ coverAlt: 分布式基础：微服务理论（gRPC）和kitex框架
   单体架构的缺点就是，在数据，缓存，文件等不断增多的情况下，一台服务器资源有限经受不了这种压力，于是就提出了一种分布式的解决方案
 
 ### 分布式设计
-![](/images/albums/blogAlbum/microservice2.png)
+![](/images/albums/blogAlbum/microservice2.webp)
 这种设计**将各个服务都部署到不同的机器上面进行运行**，这样各个服务之间不会进行资源的竞争，压力就小了很多
 
 但是在这种情况下面就会出现一个问题：由于机器部署了多台，每个服务都可能出现宕机的情况，于是提出了集群在保障了基本的高可用
 
 ### 集群
-![](/images/albums/blogAlbum/microservice3.png)
+![](/images/albums/blogAlbum/microservice3.webp)
 我们可以**部署多台不同的机器跑相同的服务**，再通过合理的负载均衡策略，将请求分散到不同的服务器上面，这样的话就保障了一定的高可用，比如我们有两台机器，如果即使其中的一台机器挂掉，另一台机器也可以承担整个请求的任务
 
 但是当前的集群也会有一个新的问题：比如这里的服务ABC，每个服务的请求量和业务复杂度都是不同的，那么就会出现有一些服务的请求和复杂度特别高，那么我们就会对一些服务进行拆分更微小的服务，降低耦合度，这样就形成了我们的微服务
 
 ### 微服务架构
-![](/images/albums/blogAlbum/microservice4.png)
+![](/images/albums/blogAlbum/microservice4.webp)
 从单体整个应用程序开始进行拆分，**拆分为多个服务**，并根据每个服务各自的特点**拆分成更微小的服务**，最终就成就了我们的微服务。在微服务前有一个网关，通过负载均衡和nginx反向代理进入我们的网关，通过网关会找到我们相关的服务
 
 但是微服务这种设计结构在**提升系统高可用性，强可拓展性和易维护性的同时，也会大大增加整个项目的复杂度和设计难度**
@@ -58,7 +58,7 @@ rpc客户端Client负责接受api网关的rpc请求并将其序列化，发送�
 所以说，微服务与微服务之间是Client-Server的关系，理解这一点很重要，这意味着微服务之间可以相互调用，并且应当避免耦合
 
 ### 微服务的拆分
-![](/images/albums/blogAlbum/microservice5.png)
+![](/images/albums/blogAlbum/microservice5.webp)
 在服务拆分的时候，难带是拆分得越细越好吗？
 
 当一个项目拆分的时候，**拆分的服务越多，从理论上来说它的可维护性也就越好**，与此同时拆分得越细，需要得团队人数就越多，**项目得复杂度也就越高，设计难度也会大的多**
@@ -109,7 +109,7 @@ rpc是什么？
 
 ### 注册中心
 
-![](/images/albums/blogAlbum/microservice6.png)
+![](/images/albums/blogAlbum/microservice6.webp)
 
 注册中心（register）就是服务信息的存储器，**存储记录了每个注册微服务网络地址等信息**（微服务的ServiceName、IP、Port、MetaData等），常用的注册中心如etcd，concul
 

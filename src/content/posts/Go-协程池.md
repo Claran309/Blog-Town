@@ -18,7 +18,7 @@ coverAlt: Go并发实践-手搓协程池
 ## 并发
 **[goroutine](https://www.claran-blog.work/2025/10/27/Go-goroutine%EF%BC%8Cchannel-sync%E5%8C%85/)**
 ## 生产者&消费者 模型
-![Go-pool2.png](/images/albums/blogAlbum/Go-pool2.png)
+![Go-pool2.png](/images/albums/blogAlbum/Go-pool2.webp)
 生产者-消费者模型是一种经典的并发编程模式，通过缓冲区解耦生产者和消费者，使它们可以独立、异步地工作。
 
 ### 核心组件
@@ -43,7 +43,7 @@ coverAlt: Go并发实践-手搓协程池
 
     - 提供流量控制和数据暂存
    
-![Go-pool3.png](/images/albums/blogAlbum/Go-pool3.png)
+![Go-pool3.png](/images/albums/blogAlbum/Go-pool3.webp)
 ## 任务分发的必要性
 
 为什么需要任务分发？
@@ -68,7 +68,7 @@ for i := 0; i < 10000; i++ {
 协程池是一种**复用Goroutine**的技术，通过预先创建固定数量的工作协程，重复使用它们来处理任务，避免频繁创建和销毁的开销。
 
 ### 核心思想
-![Go-pool1.png](/images/albums/blogAlbum/Go-pool1.png)
+![Go-pool1.png](/images/albums/blogAlbum/Go-pool1.webp)
 
 **生产者-消费者模型的扩展**：
 - **生产者**：提交任务到任务队列

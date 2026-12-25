@@ -37,7 +37,7 @@ ls发了最终考核AIM，于是就写项目去了
 
 如此便宜的中转站成了压死我古法编程的最后一根稻草，codex+gpt5.5的轮椅体验简直是如雷轰顶，能忍住不用的也是神人了
 
-![](/images/albums/blogAlbum/Codex.jpg)
+![](/images/albums/blogAlbum/Codex.webp)
 
 于是，以我天天在家住为背景，从17号开始，到28号结束，我的每一天差不多是这样的：
 ```
