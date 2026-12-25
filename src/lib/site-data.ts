@@ -5,7 +5,23 @@ import { friendLinks, siteConfig } from '../config/site';
 import { sortedDiaryEntries } from '../data/town-diary';
 import { createMarkdownResources } from './markdown-embeds';
 import { renderArticleMarkdown } from './markdown';
-import type { SearchEntry, TownPost, TownPostContent, TownPostSummary } from '../scene/brick-town/types';
+import type { PostMediaItem, SearchEntry, TownPost, TownPostContent, TownPostSummary } from '../scene/brick-town/types';
+
+const detectMediaTypes = (
+  media: PostMediaItem[] | undefined,
+  sections: TownPost['sections'],
+): ('video' | 'audio')[] | undefined => {
+  const types = new Set<'video' | 'audio'>();
+  for (const item of media ?? []) {
+    if (item.type === 'audio') types.add('audio');
+    else if (item.type === 'video' || item.type === 'bilibili') types.add('video');
+  }
+  const html = sections.map((section) => section.html).join('');
+  if (/<video\b/i.test(html) || /<div\b[^>]*data-video-provider=/i.test(html)) types.add('video');
+  if (/<audio\b/i.test(html)) types.add('audio');
+  const ordered = (['video', 'audio'] as const).filter((kind) => types.has(kind));
+  return ordered.length ? ordered : undefined;
+};
 
 
 const buildSiteData = async () => {
@@ -57,6 +73,8 @@ const buildSiteData = async () => {
         wordCount: rendered.wordCount,
         cover: entry.data.cover,
         coverAlt: entry.data.coverAlt ?? entry.data.title,
+        media: entry.data.media,
+        mediaTypes: detectMediaTypes(entry.data.media, rendered.sections),
         sections: rendered.sections,
         searchText: rendered.searchText,
       };

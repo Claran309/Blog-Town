@@ -2,6 +2,15 @@ import type { TownLayout } from '../../data/town-layout';
 import type { ArticleSection } from '../../lib/markdown';
 import type { Season } from '../../data/town-seasons';
 
+export type PostMediaItem = {
+  type: 'video' | 'audio' | 'bilibili';
+  src: string;
+  title?: string;
+  artist?: string;
+  poster?: string;
+  duration?: string;
+};
+
 export type TownPostSummary = {
   id: string;
   townId: string;
@@ -17,6 +26,8 @@ export type TownPostSummary = {
   wordCount: number;
   cover?: string;
   coverAlt?: string;
+  media?: PostMediaItem[];
+  mediaTypes?: ('video' | 'audio')[];
 };
 
 export type TownPostContent = {
@@ -46,6 +57,7 @@ export type TownTarget = { kind: 'post' | 'place' | 'diary'; id: string };
 export type TownSceneProps = {
   posts: TownPostSummary[];
   layout?: TownLayout;
+  active?: boolean;
   initialCamera?: TownCameraPose;
   target?: TownTarget;
   diaryMode?: 'district' | 'single';

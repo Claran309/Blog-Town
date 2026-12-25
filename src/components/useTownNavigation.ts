@@ -64,7 +64,7 @@ export function useTownNavigation(posts: { id: string }[], root: RefObject<HTMLE
     const route = readRoute(url);
     if (!route) return;
     const source = readRoute(new URL(window.location.href))?.surface;
-    const restore = route.surface === 'town' && (source === 'archive' || source === 'about')
+    const restore = route.surface === 'town' && (source === 'archive' || source === 'about' || source === 'diary')
       ? positions.current.get(lastTownKey.current) : undefined;
     remember();
     if (url.href !== window.location.href) {
@@ -120,15 +120,17 @@ export function useTownNavigation(posts: { id: string }[], root: RefObject<HTMLE
     if (navigation.surface !== 'article') root.current?.scrollTo({ top: navigation.restore?.scrollTop ?? 0, behavior: 'instant' });
   }, [navigation, root]);
 
-  const navigate = (surface: MainSurface, postId?: string) => {
+  const navigate = (surface: MainSurface, postId?: string, hash?: string) => {
     const path = surface === 'article' && postId
       ? `/posts/${encodeURIComponent(postId)}/`
       : surface === 'archive' ? '/posts/'
         : surface === 'about' ? '/about/'
           : surface === 'diary' ? '/diary/'
             : '/';
-    if (window.location.pathname === path && !window.location.search) return;
-    goTo(new URL(path, window.location.origin));
+    const trimmedHash = hash?.trim();
+    const normalizedHash = trimmedHash ? (trimmedHash.startsWith('#') ? trimmedHash : `#${trimmedHash}`) : '';
+    if (window.location.pathname === path && !window.location.search && window.location.hash === normalizedHash) return;
+    goTo(new URL(`${path}${normalizedHash}`, window.location.origin));
   };
   return { navigation, navigate };
 }
