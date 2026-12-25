@@ -5,6 +5,8 @@ import type { ArticleSection } from '../lib/markdown';
 import type { TownLayout } from '../data/town-layout';
 import { createTownMapModel } from '../data/town-map';
 import { commentConfig } from '../config/comments';
+import { siteConfig } from '../config/site';
+import { downloadBlobOrUrl } from '../lib/postcard';
 import { showReferenceArrival } from './article-reference-arrival';
 import type { TownNavigation } from './useTownNavigation';
 import type { LightboxImage } from './ImageLightbox';
@@ -102,11 +104,18 @@ export default function ArticleView({
   const [wideReading, setWideReading] = useState(false);
   const [readingSize, setReadingSize] = useState<'sm' | 'md' | 'lg'>('md');
   const [copiedHeadingId, setCopiedHeadingId] = useState<string | null>(null);
+  const [shareCardState, setShareCardState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [shareLinkCopied, setShareLinkCopied] = useState(false);
 
   const collapsedEmbeds = useRef(new Set<string>());
   const previousPostId = useRef<string | undefined>(undefined);
   const articleCardRef = useRef<HTMLElement>(null);
   const headingCopyTimerRef = useRef<number | undefined>(undefined);
+  const shareCardTimerRef = useRef<number | undefined>(undefined);
+  const shareLinkTimerRef = useRef<number | undefined>(undefined);
+  const pendingBlobRevokesRef = useRef(new Set<{ url: string; timer: number }>());
+  const activePostIdRef = useRef(post.id);
+  activePostIdRef.current = post.id;
 
   useEffect(() => {
     try {
@@ -119,12 +128,76 @@ export default function ArticleView({
   }, []);
 
   useEffect(() => {
+    const pendingRevokes = pendingBlobRevokesRef.current;
     return () => {
       if (headingCopyTimerRef.current !== undefined) {
         window.clearTimeout(headingCopyTimerRef.current);
       }
+      if (shareCardTimerRef.current !== undefined) {
+        window.clearTimeout(shareCardTimerRef.current);
+      }
+      if (shareLinkTimerRef.current !== undefined) {
+        window.clearTimeout(shareLinkTimerRef.current);
+      }
+      for (const entry of pendingRevokes) {
+        window.clearTimeout(entry.timer);
+        URL.revokeObjectURL(entry.url);
+      }
+      pendingRevokes.clear();
     };
   }, []);
+
+  const handleSaveShareCard = async () => {
+    if (shareCardState === 'saving') return;
+    const targetPostId = post.id;
+    const cardPath = `/og/${encodeURIComponent(targetPostId)}.png`;
+    setShareCardState('saving');
+    try {
+      const response = await fetch(cardPath);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      downloadBlobOrUrl(objectUrl, `${targetPostId}-share-card.png`);
+      const entry = { url: objectUrl, timer: 0 };
+      entry.timer = window.setTimeout(() => {
+        URL.revokeObjectURL(entry.url);
+        pendingBlobRevokesRef.current.delete(entry);
+      }, 1500);
+      pendingBlobRevokesRef.current.add(entry);
+      if (activePostIdRef.current !== targetPostId) return;
+      setShareCardState('saved');
+      if (shareCardTimerRef.current !== undefined) {
+        window.clearTimeout(shareCardTimerRef.current);
+      }
+      shareCardTimerRef.current = window.setTimeout(() => {
+        setShareCardState('idle');
+        shareCardTimerRef.current = undefined;
+      }, 2000);
+    } catch {
+      if (activePostIdRef.current !== targetPostId) return;
+      const opened = window.open(cardPath, '_blank');
+      if (opened) opened.opener = null;
+      setShareCardState('idle');
+    }
+  };
+
+  const handleCopyArticleLink = () => {
+    const targetPostId = post.id;
+    const canonicalUrl = new URL(`/posts/${encodeURIComponent(targetPostId)}/`, siteConfig.siteUrl).href;
+    void copyTextToClipboard(canonicalUrl)
+      .then(() => {
+        if (activePostIdRef.current !== targetPostId) return;
+        setShareLinkCopied(true);
+        if (shareLinkTimerRef.current !== undefined) {
+          window.clearTimeout(shareLinkTimerRef.current);
+        }
+        shareLinkTimerRef.current = window.setTimeout(() => {
+          setShareLinkCopied(false);
+          shareLinkTimerRef.current = undefined;
+        }, 2000);
+      })
+      .catch(() => {});
+  };
 
   const stepReadingSize = (delta: -1 | 1) => {
     const order: Array<'sm' | 'md' | 'lg'> = ['sm', 'md', 'lg'];
@@ -172,9 +245,19 @@ export default function ArticleView({
     previousPostId.current = post.id;
     if (changedPost) {
       setCopiedHeadingId(null);
+      setShareCardState('idle');
+      setShareLinkCopied(false);
       if (headingCopyTimerRef.current !== undefined) {
         window.clearTimeout(headingCopyTimerRef.current);
         headingCopyTimerRef.current = undefined;
+      }
+      if (shareCardTimerRef.current !== undefined) {
+        window.clearTimeout(shareCardTimerRef.current);
+        shareCardTimerRef.current = undefined;
+      }
+      if (shareLinkTimerRef.current !== undefined) {
+        window.clearTimeout(shareLinkTimerRef.current);
+        shareLinkTimerRef.current = undefined;
       }
     }
     if (navigation.restore || changedPost) {
@@ -670,6 +753,42 @@ export default function ArticleView({
                 </section>
               );
             })}
+          </div>
+
+          <div className="article-share-bar" role="region" aria-label="分享这篇文章">
+            <div className="article-share-copy">
+              <span className="article-share-eyebrow">SHARE NOTE</span>
+              <p>喜欢这篇笔记？可以保存分享卡片或复制链接。</p>
+            </div>
+            <div className="article-share-actions">
+              <button
+                type="button"
+                className={`article-share-btn is-primary ${shareCardState === 'saved' ? 'is-done' : ''}`}
+                disabled={shareCardState === 'saving'}
+                onClick={() => void handleSaveShareCard()}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="icon">
+                  <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9ZM8 15l2.8-3.2a1 1 0 0 1 1.5 0L15 15l1.6-1.8a1 1 0 0 1 1.5 0L20 15.5M9 9.5h.01" />
+                </svg>
+                <span>
+                  {shareCardState === 'saving'
+                    ? '正在保存…'
+                    : shareCardState === 'saved'
+                      ? '已保存卡片 ✓'
+                      : '保存分享卡片'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`article-share-btn ${shareLinkCopied ? 'is-done' : ''}`}
+                onClick={handleCopyArticleLink}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="icon">
+                  <path d="M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1.5 1.5M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1.5-1.5" />
+                </svg>
+                <span>{shareLinkCopied ? '已复制链接 ✓' : '复制文章链接'}</span>
+              </button>
+            </div>
           </div>
 
           {(previousSeriesPost || nextSeriesPost) && (

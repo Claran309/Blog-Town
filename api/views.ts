@@ -31,7 +31,7 @@ type ResponseLike = {
 
 const DEDUPE_SECONDS = 30 * 60;
 const ALLOWED_PREFIX = '/';
-const MAX_PATHS = 40;
+const MAX_PATHS = 80;
 
 const redisConfig = () => {
   // Vercel's Upstash marketplace integration exports KV_REST_API_*; a manually

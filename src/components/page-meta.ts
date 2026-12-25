@@ -4,10 +4,12 @@ import { buildPageJsonLd } from '../lib/page-jsonld';
 import type { TownPostSummary } from '../scene/brick-town/types';
 import type { MainSurface } from './useTownNavigation';
 
-const findMeta = (attribute: 'name' | 'property', key: string) =>
+type MetaAttribute = 'name' | 'property' | 'itemprop';
+
+const findMeta = (attribute: MetaAttribute, key: string) =>
   document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
 
-const setMeta = (attribute: 'name' | 'property', key: string, content?: string) => {
+const setMeta = (attribute: MetaAttribute, key: string, content?: string) => {
   const existing = findMeta(attribute, key);
   if (!content) {
     existing?.remove();
@@ -19,7 +21,7 @@ const setMeta = (attribute: 'name' | 'property', key: string, content?: string) 
   if (!existing) document.head.append(element);
 };
 
-const setMetaGroup = (attribute: 'name' | 'property', key: string, values: string[]) => {
+const setMetaGroup = (attribute: MetaAttribute, key: string, values: string[]) => {
   document.head.querySelectorAll(`meta[${attribute}="${key}"]`).forEach((element) => element.remove());
   values.forEach((content) => {
     const element = document.createElement('meta');
@@ -63,6 +65,9 @@ export function updatePageMeta(surface: MainSurface, selectedPost?: TownPostSumm
 
   document.title = pageTitle;
   setMeta('name', 'description', description);
+  setMeta('itemprop', 'name', pageTitle);
+  setMeta('itemprop', 'description', description);
+  setMeta('itemprop', 'image', cover);
   setMeta('property', 'og:type', isArticle ? 'article' : 'website');
   setMeta('property', 'og:title', pageTitle);
   setMeta('property', 'og:description', description);

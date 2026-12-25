@@ -84,20 +84,22 @@ const cylinder = (radius: number, height: number, bevel = .01) => [
 ] as const;
 const claw = [[-.041, .062], [-.032, .076], [.032, .076], [.041, .062], [.041, .049], [.029, .042], [-.029, .042], [-.041, .049], [-.041, .062]] as const;
 
-export function buildMinifig(scene: Scene, role: TownPersonRole, index: number, mobile: boolean) {
+export function buildMinifig(scene: Scene, role: TownPersonRole, index: number, mobile: boolean, isPostman = false) {
   const joint = (name: string, parent?: TransformNode) => {
     const node = new TransformNode(`${name}:${index}`, scene); if (parent) node.parent = parent; return node;
   };
   const root = joint('citizen'); root.scaling.setAll(.70);
   const hips = joint('pelvis', root), chest = joint('chest', hips), head = joint('head', chest);
   chest.position.y = .43; head.position.y = .49;
-  const look = role === 'guard'
-    ? 4
-    : role === 'thief'
-      ? 5
-      : role === 'traveler'
-        ? [1, 2, 8][index % 3]
-        : [0, 3, 2, 6, 7, 8, 9][(index + Math.floor(index / 7)) % 7];
+  const look = isPostman
+    ? 9
+    : role === 'guard'
+      ? 4
+      : role === 'thief'
+        ? 5
+        : role === 'traveler'
+          ? [1, 2, 8][index % 3]
+          : [0, 3, 2, 6, 7, 8][(index + Math.floor(index / 6)) % 6];
   const faceTile = faceTileForLook(look);
   const coat = coatTileForLook(look);
   const pants = look === 2 || look === 8
@@ -266,24 +268,30 @@ export function poseMinifig(figure: ReturnType<typeof buildMinifig>, person: Cit
   const scan = !reduced && (person.gesture === 'scan' || person.state === 'lurking');
   const knock = !reduced && person.state === 'entering' && person.timer < .44;
   const lantern = night && !!figure.lantern;
+  const hopTimer = person.hopTimer ?? 0;
+  const hopping = !reduced && hopTimer > 0;
+  const hopOffset = hopping ? Math.abs(Math.sin(hopTimer * Math.PI * 3.0)) * 0.24 : 0;
   figure.umbrella.setEnabled(rainy); figure.map?.setEnabled(reading); figure.lantern?.setEnabled(lantern); figure.lanternGlow?.setEnabled(lantern);
 
-  hips.position.y = gait * (.012 + Math.abs(Math.sin(stride)) * (run ? .044 : .023));
+  hips.position.y = gait * (.012 + Math.abs(Math.sin(stride)) * (run ? .044 : .023)) + hopOffset;
   chest.rotation.x = mix(chest.rotation.x, (rainy ? .02 : run ? .22 : sneak ? .12 : .04) * gait, amount);
   chest.rotation.y = mix(chest.rotation.y, -.11 * step, amount);
   chest.rotation.z = mix(chest.rotation.z, rainy ? .025 * step : .075 * step + (person.yielding && !reduced ? -.07 : 0), amount);
   const nod = chat * Math.sin(elapsed * 4.1) * .095;
-  head.rotation.x = mix(head.rotation.x, reading ? .31 : wave ? .13 + .095 * Math.sin(elapsed * 7) : nod - .055 * gait, amount);
+  head.rotation.x = mix(head.rotation.x, hopping ? -.14 + .1 * Math.sin(elapsed * 16) : reading ? .31 : wave ? .13 + .095 * Math.sin(elapsed * 7) : nod - .055 * gait, amount);
   head.rotation.y = mix(head.rotation.y, scan ? Math.sin((person.pause ?? -person.timer) * 2.55) * .73 : step * .085, amount);
-  head.rotation.z = mix(head.rotation.z, chat * -.065 + (wave ? .12 : 0), amount);
+  head.rotation.z = mix(head.rotation.z, hopping ? Math.sin(elapsed * 14) * .16 : chat * -.065 + (wave ? .12 : 0), amount);
   for (let index = 0; index < 2; index++) {
     const side = index === 0 ? -1 : 1;
     const leg = legs[index], arm = arms[index];
     const swing = step * side;
-    leg.rotation.x = swing * (run ? .68 : sneak ? .33 : .46);
+    leg.rotation.x = hopping ? side * Math.sin(hopTimer * Math.PI * 6.0) * .28 : swing * (run ? .68 : sneak ? .33 : .46);
     leg.position.y = .406 + Math.max(0, swing) * (run ? .083 : .043);
     let lift = -swing * (run ? .74 : .43), spread = side * .14;
-    if (reading) { lift = -1.13; spread = -side * .25; }
+    if (hopping) {
+      lift = -2.42 + Math.sin(elapsed * 18 + index * 0.6) * .22;
+      spread = side * (.44 + Math.sin(elapsed * 14) * .12);
+    } else if (reading) { lift = -1.13; spread = -side * .25; }
     else if (wave ? index === (lantern ? 0 : 1) : index === 1 && (knock || address > 0)) {
       lift = wave ? -2.14 : knock ? -1.39 - Math.sin(person.timer * 35) * .22 : -.63 - Math.sin(elapsed * 6.6) * .29 * address;
       spread = side * (wave ? .36 + Math.sin(elapsed * 13) * .14 : .24);

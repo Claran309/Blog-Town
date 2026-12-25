@@ -18,26 +18,66 @@ import { buildCompanionHouse, buildFeature, buildFriendHut, buildHamletGazebo, t
 import { buildDiaryBoard, buildDiaryMonthMarker } from './diary';
 import { buildHouse, FLOOR_HEIGHT, GROUND_Y } from './buildings';
 import { buildMinifig, poseMinifig } from './minifig';
-import { addNightVisitor, createLife, greetCitizen, tickLife } from './life';
+import { addNightVisitor, createLife, pokeCitizen, tickLife } from './life';
 import { weatherIsPrecipitating } from '../../data/town-weather';
 import { blendTownDaylight, daylightStep, getTownDaylight } from '../../data/town-daylight';
 import { SEASON_PROFILES } from '../../data/town-seasons';
+import {
+  CHAT_DUETS,
+  chatterForPost,
+  GUARD_CHASE_LINE,
+  HOP_LINES,
+  POKE_LINES,
+  POSTMAN_LINES,
+  THIEF_ESCAPE_LINES,
+} from '../../data/town-chatter';
 import { createSeasonController } from './seasons';
 import { createWeatherController } from './weather';
 import { attachTownWaterShader } from './water-shader';
-import { createTownAtmosphere } from './atmosphere';
+import { createTownAtmosphere, type AtmosphereArcSpec } from './atmosphere';
 import { createPostNoticeProjector } from './post-notices';
 import type { PostNoticeFrame } from '../../data/town-post-notices';
 import type { TownLayout } from '../../data/town-layout';
 import { clampToTownTerrain, townTerrainBounds } from '../../data/town-outline';
-import type { TownCameraPose, TownQualityMode, TownSceneProps, TownTarget, TownWeatherMode } from './types';
+import type {
+  ChatterBubbleItem,
+  ChatterBubbleKind,
+  TownCameraPose,
+  TownPostSummary,
+  TownQualityMode,
+  TownSceneProps,
+  TownTarget,
+  TownWeatherMode,
+} from './types';
 import { targetVisualState, stepGlass, targetKey, type TownInteractiveBuilding, type TownInteractiveTarget } from './interaction';
 import { ARTICLE_FOCUS_MS, ARTICLE_FOCUS_ZOOM, clampToPanBounds, getArticleFocusPose, getCameraPanBounds, getDragPanDelta } from './view';
-import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, townEdgeState, worldEdgeVisibility } from './edge-reveal';
+import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, TownEdgeMaterial, townEdgeState, worldEdgeVisibility } from './edge-reveal';
+import { TownFocusMaterial } from './focus-material';
 
-export type SceneState = Pick<TownSceneProps,'target'|'diaryMode'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'|'weatherMode'|'qualityMode'>;
+export type SceneState = Pick<
+  TownSceneProps,
+  | 'target'
+  | 'diaryMode'
+  | 'matchingPostIds'
+  | 'newPostIds'
+  | 'guidePostId'
+  | 'arcSource'
+  | 'relatedPostIds'
+  | 'tourPostIds'
+  | 'hotPostIds'
+  | 'readPostIds'
+  | 'chatterEnabled'
+  | 'colorMode'
+  | 'reducedMotion'
+  | 'season'
+  | 'weatherMode'
+  | 'qualityMode'
+> & {
+  posts?: readonly TownPostSummary[];
+};
 export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onSelectEmpty'|'onTownExplored'> & {
   onResolveNewPostAnchors?: (frame: PostNoticeFrame) => void;
+  onChatterFrame?: (items: ChatterBubbleItem[]) => void;
 };
 const color=(hex:string)=>Color3.FromHexString(hex);
 // Discover desktop AO while React hydrates, not after scene construction. Its
@@ -138,8 +178,44 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const houses=layout.plots.map(p=>buildHouse(scene,p,mobile));
   const houseMeshes=houses.flatMap(h=>h.meshes);
   const features=(layout.features??[]).map(feature=>buildFeature(scene,feature,mobile));
-  const rotorMeshes=new Set(features.flatMap(model=>model.rotor.getChildMeshes()));
+  const rotorMeshes=new Set(features.flatMap(model=>model.rotor?model.rotor.getChildMeshes():[]));
   const huts=(layout.hamlet?.huts??[]).map(hut=>buildFriendHut(scene,hut,mobile));
+  const houseByPostId=new Map<string,(typeof houses)[number]>();
+  for(const house of houses)for(const postId of house.ids)houseByPostId.set(postId,house);
+  const hutByFriendId=new Map(huts.map(h=>[h.hut.id,h]));
+  const baseGlassMatByMesh=new Map<import('@babylonjs/core/Meshes/mesh.js').Mesh,PBRMaterial>();
+  for(const house of houses)for(const m of house.meshes){
+    if(m.metadata?.glass&&!m.metadata?.companionGlowHex&&m.material){
+      baseGlassMatByMesh.set(m,m.material as PBRMaterial);
+    }
+  }
+  const createTownGlassMaterial=(name:string,base:PBRMaterial)=>{
+    const mat=new PBRMaterial(name,scene);
+    mat.albedoColor=base.albedoColor.clone();
+    mat.metallic=0;
+    mat.roughness=0.15;
+    mat.clearCoat.isEnabled=true;
+    mat.clearCoat.intensity=0.25;
+    mat.clearCoat.roughness=0.21;
+    mat.environmentIntensity=0.7;
+    mat.alpha=0.86;
+    new TownEdgeMaterial(mat,scene);
+    new TownFocusMaterial(mat);
+    return mat;
+  };
+  const hotGlassMatByBase=new Map<PBRMaterial,PBRMaterial>();
+  const getHotGlassMat=(base:PBRMaterial)=>{
+    let mat=hotGlassMatByBase.get(base);
+    if(!mat){
+      mat=createTownGlassMaterial(`${base.name}:hot`,base);
+      hotGlassMatByBase.set(base,mat);
+    }
+    return mat;
+  };
+  let hotPlotIds=new Set<string>();
+  let hotPlotSignature='';
+  let postsList:readonly TownPostSummary[]=initial.posts??[];
+  let postsById=new Map(postsList.map(p=>[p.id,p]));
   const hamletGazebo=layout.hamlet?buildHamletGazebo(scene,layout.hamlet.center,mobile):undefined;
   const gazeboMeshes=hamletGazebo?.meshes??[];
   const companionHouses=(layout.companions?.houses??[]).map(house=>buildCompanionHouse(scene,house,mobile));
@@ -151,9 +227,11 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       if(mat){
         const owner=seenCompanionGlowMats.get(mat);
         if(owner&&owner!==key){
-          const cloned=mat.clone(`${mat.name}:${model.house.id}`);
-          entry.mesh.material=cloned;
-          seenCompanionGlowMats.set(cloned,key);
+          const fresh=createTownGlassMaterial(`${mat.name}:${model.house.id}`,mat);
+          fresh.emissiveColor=mat.emissiveColor.clone();
+          fresh.emissiveIntensity=mat.emissiveIntensity;
+          entry.mesh.material=fresh;
+          seenCompanionGlowMats.set(fresh,key);
         }else if(!owner){
           seenCompanionGlowMats.set(mat,key);
         }
@@ -302,7 +380,108 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const lampColor=color('#ffc266'),windowColor=color('#ffc266');
   const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d');
   const citizens=createLife(layout,randomFor(`${layout.seed}:residents`));
-  const figures=citizens.map((person,index)=>buildMinifig(scene,person.role,index,mobile));
+  const figures=citizens.map((person,index)=>buildMinifig(scene,person.role,index,mobile,!!person.isPostman));
+  type ActiveChatter={
+    id:string;
+    citizenIndex:number;
+    text:string;
+    kind:ChatterBubbleKind;
+    expiresAt:number;
+    postId?:string;
+    postTitle?:string;
+  };
+  const activeBubbles=new Map<number,ActiveChatter>();
+  const activeDuets=new Map<number,{partnerIndex:number;line1:string;line2:string;id1:string;id2:string}>();
+  let bubbleSeq=0,pokeCursor=0,hopCursor=0,duetCursor=0,postmanCursor=0,thiefCursor=0,ambientCursor=0;
+  let nextAmbientAt=3.5,lastChatterProjectAt=0,chatterDirty=false,lastChatterSignature='';
+  const resolvePlotIds=(postIds?:readonly string[])=>{
+    const set=new Set<string>();
+    if(!postIds)return set;
+    for(const postId of postIds){
+      const house=houseByPostId.get(postId);
+      if(house)set.add(house.plot.id);
+    }
+    return set;
+  };
+  const roofAnchorOf=(house:(typeof houses)[number])=>({
+    x:house.plot.x,
+    y:GROUND_Y+house.roofY+0.15,
+    z:house.plot.z,
+  });
+  const syncHotGlassMaterials=()=>{
+    for(const house of houses){
+      const isHot=hotPlotIds.has(house.plot.id);
+      for(const m of house.meshes){
+        const base=baseGlassMatByMesh.get(m);
+        if(!base)continue;
+        m.material=isHot?getHotGlassMat(base):base;
+      }
+    }
+  };
+  const syncTownAtmosphereOverlays=(next:SceneState)=>{
+    if(next.posts&&next.posts!==postsList){
+      postsList=next.posts;
+      postsById=new Map(postsList.map(p=>[p.id,p]));
+    }
+    const nextHotOrdered=Array.from(resolvePlotIds(next.hotPostIds)).slice(0,5);
+    const nextHotSig=[...nextHotOrdered].sort().join(',');
+    if(nextHotSig!==hotPlotSignature){
+      hotPlotIds=new Set(nextHotOrdered);
+      hotPlotSignature=nextHotSig;
+      syncHotGlassMaterials();
+      atmosphere.setHotPlots(hotPlotIds);
+      applyLighting(performance.now());
+    }
+    atmosphere.setReadPlots(resolvePlotIds(next.readPostIds));
+
+    const arcs:AtmosphereArcSpec[]=[];
+    if(next.tourPostIds&&next.tourPostIds.length>=2){
+      const tourHouses:(typeof houses)[number][]=[];
+      for(const postId of next.tourPostIds){
+        const house=houseByPostId.get(postId);
+        if(!house)continue;
+        if(tourHouses.length===0||tourHouses[tourHouses.length-1].plot.id!==house.plot.id){
+          tourHouses.push(house);
+        }
+      }
+      for(let i=0;i<tourHouses.length-1;i++){
+        arcs.push({
+          from:roofAnchorOf(tourHouses[i]),
+          to:roofAnchorOf(tourHouses[i+1]),
+          color:'#f5b942',
+        });
+      }
+    }else if(next.arcSource&&next.relatedPostIds&&next.relatedPostIds.length>0){
+      let fromPt:{x:number;y:number;z:number}|undefined;
+      let sourcePlotId:string|undefined;
+      let arcColor='#38bdf8';
+      if(next.arcSource.kind==='post'){
+        const srcHouse=houseByPostId.get(next.arcSource.id);
+        if(srcHouse){
+          fromPt=roofAnchorOf(srcHouse);
+          sourcePlotId=srcHouse.plot.id;
+          arcColor='#38bdf8';
+        }
+      }else if(next.arcSource.kind==='place'&&next.arcSource.id.startsWith('friend:')){
+        const srcHut=hutByFriendId.get(next.arcSource.id.slice('friend:'.length));
+        if(srcHut){
+          fromPt={x:srcHut.hut.x,y:GROUND_Y+srcHut.anchorY-0.12,z:srcHut.hut.z};
+          arcColor='#fbbf24';
+        }
+      }
+      if(fromPt){
+        const usedPlots=new Set<string>(sourcePlotId?[sourcePlotId]:[]);
+        for(const relatedId of next.relatedPostIds){
+          if(arcs.length>=4)break;
+          const destHouse=houseByPostId.get(relatedId);
+          if(!destHouse||usedPlots.has(destHouse.plot.id))continue;
+          usedPlots.add(destHouse.plot.id);
+          arcs.push({from:fromPt,to:roofAnchorOf(destHouse),color:arcColor});
+        }
+      }
+    }
+    atmosphere.setArcs(arcs);
+  };
   let nightVisitorSlot=-1;
   function considerNightVisitor() {
     if(!townNight||nightVisitorSlot===weatherSlot)return;
@@ -376,8 +555,17 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       mat.clearCoat.roughness=0.21-wetSheen*0.11;
       mat.roughness=0.29-wetSheen*0.08;
     }
+    const steleWarm=color('#ffd26b');
     for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass&&!m.metadata.companionGlowHex){
-      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
+      const mat=m.material as PBRMaterial;
+      if(m.metadata.steleGlowHex){
+        mat.emissiveColor.copyFrom(steleWarm);
+        mat.emissiveIntensity=0.25+night*1.35;
+        continue;
+      }
+      const isHotMat=Array.from(hotGlassMatByBase.values()).includes(mat);
+      mat.emissiveColor.copyFrom(windowColor);
+      mat.emissiveIntensity=night*1.65*(isHotMat?1.22:1);
       Color3.LerpToRef(dayGlass,nightGlass,night,mat.albedoColor);
     }
     updateCompanionGlows(night);
@@ -415,6 +603,14 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       applyDiaryMode(next.diaryMode);
     }
     state={...next};if(environmentChanged)lighting();
+    syncTownAtmosphereOverlays(state);
+    if(state.chatterEnabled===false||state.reducedMotion){
+      if(activeBubbles.size>0||lastChatterSignature!==''){
+        activeBubbles.clear();
+        activeDuets.clear();
+        chatterDirty=true;
+      }
+    }
     if(state.reducedMotion)seasons.tick(0,true);
     const target=flightTarget??state.target;
     const nextHighlightSignature=JSON.stringify([target,state.matchingPostIds,state.season]);
@@ -499,7 +695,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   function focusPost(id:string,onComplete:()=>void){return focusTarget({kind:'post',id},onComplete);}
   function focusPlace(id:string,onComplete:()=>void,onCancel?:()=>void,maxZoom?:number){
-    const resolvedZoom=maxZoom??(id.startsWith('companion:')?2.05:ARTICLE_FOCUS_ZOOM);
+    const resolvedZoom=maxZoom??(id.startsWith('companion:')||id==='chronicle'?2.05:ARTICLE_FOCUS_ZOOM);
     return focusTarget({kind:'place',id},onComplete,onCancel,resolvedZoom);
   }
   function focusDiary(id:string,onComplete:()=>void,onCancel?:()=>void){return focusTarget({kind:'diary',id},onComplete,onCancel,1.55);}
@@ -593,7 +789,28 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(select&&!down.moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<7){
       const hit=pick(e);
       if(hit&&'kind' in hit)callbacks().onSelectTarget(hit,e.pointerType);
-      else if(hit&&'citizen' in hit){greetCitizen(citizens[hit.citizen],camera.position);clearHover();}
+      else if(hit&&'citizen' in hit){
+        const citizenIndex=hit.citizen;
+        const person=citizens[citizenIndex];
+        if(person){
+          const res=pokeCitizen(person,camera.position,elapsed);
+          if(state.chatterEnabled!==false&&!state.reducedMotion){
+            const text=res.hopped
+              ? HOP_LINES[(hopCursor++)%HOP_LINES.length]
+              : POKE_LINES[(pokeCursor++)%POKE_LINES.length];
+            activeBubbles.set(citizenIndex,{
+              id:`poke:${++bubbleSeq}`,
+              citizenIndex,
+              text,
+              kind:res.hopped?'hop':'poke',
+              expiresAt:elapsed+3.6,
+            });
+            chatterDirty=true;
+          }
+          requestDraw();
+        }
+        clearHover();
+      }
       else{clearHover();callbacks().onSelectEmpty?.();}
     }
     releasePointer(down.pointerId);
@@ -663,7 +880,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
         completedFocus=focusFlight.onComplete;
         focusFlight=undefined;
         const settledTarget=flightTarget;
-        if(settledTarget?.kind==='diary'||(settledTarget?.kind==='place'&&settledTarget.id.startsWith('companion:'))){
+        if(settledTarget?.kind==='diary'||(settledTarget?.kind==='place'&&(settledTarget.id.startsWith('companion:')||settledTarget.id==='chronicle'))){
           anchorTarget(settledTarget);
           delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;
           flightTarget=undefined;
@@ -719,10 +936,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(Math.abs(Date.now()-lightClock)>=1000)lighting();
     else if(light!==lightTarget&&(now-lastLightAt>=100||now>=lightUntil))applyLighting(now);
     if(!state.reducedMotion){
-      tickLife(citizens,dt,layout,{night:townNight,rainy});
-      for(const model of features)model.rotor.rotation.z=(model.rotor.rotation.z+dt*Math.PI/22.5)%(Math.PI*2);
+      tickLife(citizens,dt,layout,{night:townNight,rainy,hotPlotIds});
+      for(const model of features)if(model.rotor)model.rotor.rotation.z=(model.rotor.rotation.z+dt*Math.PI/22.5)%(Math.PI*2);
       // Refresh moving sail shadows four times a second, retaining the town cache.
-      if(features.length&&now-lastRotorShadow>=250){shadows.getShadowMap()?.resetRefreshCounter();lastRotorShadow=now;}
+      if(features.some(m=>m.rotor)&&now-lastRotorShadow>=250){shadows.getShadowMap()?.resetRefreshCounter();lastRotorShadow=now;}
     }
     citizens.forEach((p,i)=>{
       const f=figures[i];f.root.position.set(p.position.x,GROUND_Y,p.position.z);
@@ -769,6 +986,176 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     const renderStarted=performance.now();scene.render();const renderCost=performance.now()-renderStarted;frames++;
     const noticeFrame=postNotices.project(state.newPostIds, state.guidePostId, canvas.clientWidth, canvas.clientHeight);
     if(noticeFrame)callbacks().onResolveNewPostAnchors?.(noticeFrame);
+    // Citizen chatter bubble scheduling & throttled 3D->2D projection.
+    const chatterOn=state.chatterEnabled!==false&&!state.reducedMotion;
+    for(const [idx,item] of activeBubbles){
+      const p=citizens[idx];
+      const visibleCitizen=!!p&&p.opacity>0.15&&p.state!=='inside'&&p.state!=='resident'&&p.state!=='gone';
+      if(!visibleCitizen||elapsed>=item.expiresAt){
+        activeBubbles.delete(idx);
+        chatterDirty=true;
+      }
+    }
+    if(chatterOn){
+      // 1. Guard chase & thief escape alert bubbles.
+      citizens.forEach((p,idx)=>{
+        if(p.role==='guard'&&p.chasing){
+          const cur=activeBubbles.get(idx);
+          if(!cur||cur.kind!=='alert'){
+            activeBubbles.set(idx,{id:`alert:${++bubbleSeq}`,citizenIndex:idx,text:GUARD_CHASE_LINE,kind:'alert',expiresAt:elapsed+0.7});
+            chatterDirty=true;
+          }else{
+            cur.expiresAt=elapsed+0.5;
+          }
+        }else if(p.role==='thief'&&p.state==='escaping'&&p.opacity>0.35){
+          const cur=activeBubbles.get(idx);
+          if(!cur||cur.kind!=='alert'){
+            activeBubbles.set(idx,{id:`alert:${++bubbleSeq}`,citizenIndex:idx,text:THIEF_ESCAPE_LINES[(thiefCursor++)%THIEF_ESCAPE_LINES.length],kind:'alert',expiresAt:elapsed+3.2});
+            chatterDirty=true;
+          }
+        }
+      });
+
+      // 2. Two-person mini-theater duet when citizens pause to chat.
+      if(!focusFlight){
+        const liveSpeakerIds=new Set<number>();
+        citizens.forEach((p,idx)=>{
+          if(p.conversationLeft>0&&!p.chattingSecond&&p.companion){
+            const partnerIndex=citizens.indexOf(p.companion);
+            if(partnerIndex<0)return;
+            liveSpeakerIds.add(idx);
+            let duet=activeDuets.get(idx);
+            if(!duet){
+              const pair=CHAT_DUETS[(duetCursor++)%CHAT_DUETS.length];
+              duet={partnerIndex,line1:pair[0],line2:pair[1],id1:`duet:${++bubbleSeq}`,id2:`duet:${++bubbleSeq}`};
+              activeDuets.set(idx,duet);
+            }
+            const firstHalf=p.conversationLeft>=2.2;
+            const speakerIdx=firstHalf?idx:duet.partnerIndex;
+            const otherIdx=firstHalf?duet.partnerIndex:idx;
+            const speakerId=firstHalf?duet.id1:duet.id2;
+            const speakerText=firstHalf?duet.line1:duet.line2;
+            const otherCur=activeBubbles.get(otherIdx);
+            if(otherCur?.kind==='duet'){activeBubbles.delete(otherIdx);chatterDirty=true;}
+            const cur=activeBubbles.get(speakerIdx);
+            if(!cur||(cur.kind!=='poke'&&cur.kind!=='hop'&&cur.id!==speakerId)){
+              activeBubbles.set(speakerIdx,{
+                id:speakerId,
+                citizenIndex:speakerIdx,
+                text:speakerText,
+                kind:'duet',
+                expiresAt:elapsed+2.5,
+              });
+              chatterDirty=true;
+            }
+          }
+        });
+        for(const [speakerIdx,duet] of activeDuets){
+          if(!liveSpeakerIds.has(speakerIdx)){
+            if(activeBubbles.get(speakerIdx)?.kind==='duet'){activeBubbles.delete(speakerIdx);chatterDirty=true;}
+            if(activeBubbles.get(duet.partnerIndex)?.kind==='duet'){activeBubbles.delete(duet.partnerIndex);chatterDirty=true;}
+            activeDuets.delete(speakerIdx);
+          }
+        }
+      }
+
+      // 3. Calm ambient chatter every ~9s (capped at max 2 ambient/duet/postman bubbles).
+      if(!focusFlight&&elapsed>=nextAmbientAt){
+        nextAmbientAt=elapsed+8.6+(bubbleSeq%3)*0.6;
+        let ambientCount=0;
+        for(const item of activeBubbles.values()){
+          if(item.kind==='ambient'||item.kind==='duet'||item.kind==='postman')ambientCount++;
+        }
+        if(ambientCount<2&&canvas.clientWidth>0&&canvas.clientHeight>0){
+          const vp=camera.viewport.toGlobal(canvas.clientWidth,canvas.clientHeight);
+          const xform=scene.getTransformMatrix();
+          const eligible:number[]=[];
+          citizens.forEach((p,idx)=>{
+            if(activeBubbles.has(idx))return;
+            if(p.role==='thief'||p.chasing||p.state!=='walking'||p.opacity<0.65)return;
+            if(worldEdgeVisibility(scene,p.position.x,0,p.position.z)<0.75)return;
+            const proj=Vector3.Project(new Vector3(p.position.x,GROUND_Y+1.18,p.position.z),Matrix.IdentityReadOnly,xform,vp);
+            if(proj.z>=0&&proj.z<=1&&proj.x>=64&&proj.x<=canvas.clientWidth-64&&proj.y>=56&&proj.y<=canvas.clientHeight-56){
+              eligible.push(idx);
+            }
+          });
+          if(eligible.length>0){
+            const chosenIdx=eligible[(ambientCursor++)%eligible.length];
+            const person=citizens[chosenIdx];
+            if(person.isPostman){
+              activeBubbles.set(chosenIdx,{
+                id:`postman:${++bubbleSeq}`,
+                citizenIndex:chosenIdx,
+                text:POSTMAN_LINES[(postmanCursor++)%POSTMAN_LINES.length],
+                kind:'postman',
+                expiresAt:elapsed+5.5,
+              });
+              chatterDirty=true;
+            }else{
+              // Prefer linking to the nearest house so clicking the bubble opens its real post!
+              let nearestHouse:(typeof houses)[number]|undefined;
+              let nearestDist=6.2;
+              for(const house of houses){
+                const d=Math.hypot(house.plot.x-person.position.x,house.plot.z-person.position.z);
+                if(d<nearestDist){nearestDist=d;nearestHouse=house;}
+              }
+              let chosenPost:TownPostSummary|undefined;
+              if(nearestHouse&&nearestHouse.ids.length>0){
+                const pid=nearestHouse.ids[(ambientCursor+chosenIdx)%nearestHouse.ids.length];
+                chosenPost=postsById.get(pid);
+              }
+              if(!chosenPost&&postsList.length>0){
+                chosenPost=postsList[(ambientCursor+chosenIdx)%postsList.length];
+              }
+              if(chosenPost){
+                activeBubbles.set(chosenIdx,{
+                  id:`ambient:${++bubbleSeq}`,
+                  citizenIndex:chosenIdx,
+                  text:chatterForPost(chosenPost),
+                  kind:'ambient',
+                  expiresAt:elapsed+5.5,
+                  postId:chosenPost.id,
+                  postTitle:chosenPost.title,
+                });
+                chatterDirty=true;
+              }
+            }
+          }
+        }
+      }
+    }
+    if(chatterDirty||viewChanged||(chatterOn&&activeBubbles.size>0&&now-lastChatterProjectAt>=80)){
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      const projected:ChatterBubbleItem[]=[];
+      if(chatterOn&&w>0&&h>0&&activeBubbles.size>0){
+        const vp=camera.viewport.toGlobal(w,h);
+        const xform=scene.getTransformMatrix();
+        for(const item of activeBubbles.values()){
+          const p=citizens[item.citizenIndex];
+          if(!p||p.opacity<=0.15)continue;
+          if(worldEdgeVisibility(scene,p.position.x,0,p.position.z)<0.3)continue;
+          const pt=Vector3.Project(new Vector3(p.position.x,GROUND_Y+1.18,p.position.z),Matrix.IdentityReadOnly,xform,vp);
+          if(pt.z>=0&&pt.z<=1&&pt.x>=24&&pt.x<=w-24&&pt.y>=28&&pt.y<=h-24){
+            projected.push({
+              id:item.id,
+              citizenIndex:item.citizenIndex,
+              text:item.text,
+              kind:item.kind,
+              x:Math.round(pt.x*10)/10,
+              y:Math.round(pt.y*10)/10,
+              ...(item.postId?{postId:item.postId,postTitle:item.postTitle}:{}),
+            });
+          }
+        }
+      }
+      chatterDirty=false;
+      lastChatterProjectAt=now;
+      const nextChatterSignature=projected.map(item=>`${item.id}:${item.text}:${Math.round(item.x)}:${Math.round(item.y)}`).join('|');
+      if(nextChatterSignature!==lastChatterSignature){
+        lastChatterSignature=nextChatterSignature;
+        callbacks().onChatterFrame?.(projected);
+      }
+    }
     if(!firstFramePublished&&scene.isReady()){
       // A render call can finish while shader/texture imports are still pending.
       // Keep the loader until the base town can actually be drawn.
@@ -857,12 +1244,38 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     fit(true);
     requestDraw();
   }
+  function capturePostcard(): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (disposed) {
+        reject(new Error('Scene disposed'));
+        return;
+      }
+      if (paused) {
+        reject(new Error('Scene paused'));
+        return;
+      }
+      const afterObserver = scene.onAfterRenderObservable.addOnce(() => {
+        try {
+          resolve(canvas.toDataURL('image/png'));
+        } catch (err) {
+          reject(err);
+        }
+      });
+      try {
+        requestDraw();
+        scene.render();
+      } catch (err) {
+        scene.onAfterRenderObservable.remove(afterObserver);
+        reject(err);
+      }
+    });
+  }
   const syncVisibility=()=>{if(!paused&&inView&&visible){lastFrame=0;requestDraw();}else{engine.stopRenderLoop();window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;canvas.dataset.renderLoop='paused';}};
   const observer=new IntersectionObserver(([entry])=>{inView=!!entry?.isIntersecting;syncVisibility();if(!inView&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}});observer.observe(canvas);
   const onVisibility=()=>{visible=!document.hidden;syncVisibility();if(!visible&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}};document.addEventListener('visibilitychange',onVisibility);
   if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
-    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,zoomBy,resetCamera,panToPoint,setQuality,pulseCompanion,getTargetAnchor,
-    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
+    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,zoomBy,resetCamera,panToPoint,setQuality,pulseCompanion,getTargetAnchor,capturePostcard,
+    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;for(const mat of hotGlassMatByBase.values())mat.dispose();hotGlassMatByBase.clear();ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }

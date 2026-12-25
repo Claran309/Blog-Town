@@ -86,6 +86,9 @@ const jsonLdText = JSON.stringify(buildPageJsonLd(selectedPost)).replace(/</g, '
     </script>}
     <meta name="description" content={description} />
     <meta name="author" content={siteConfig.profile.name} />
+    <meta itemprop="name" content={pageTitle} />
+    <meta itemprop="description" content={description} />
+    <meta itemprop="image" content={cover} />
     <meta property="og:type" content={selectedPost ? 'article' : 'website'} />
     <meta property="og:site_name" content={siteConfig.title} />
     <meta property="og:title" content={pageTitle} />

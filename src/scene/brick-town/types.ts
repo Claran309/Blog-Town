@@ -56,6 +56,18 @@ export type TownTarget = { kind: 'post' | 'place' | 'diary'; id: string };
 export type TownWeatherMode = 'auto' | 'clear' | 'precip';
 export type TownQualityMode = 'standard' | 'high';
 
+export type ChatterBubbleKind = 'ambient' | 'duet' | 'poke' | 'hop' | 'alert' | 'postman';
+export type ChatterBubbleItem = {
+  id: string;
+  citizenIndex: number;
+  text: string;
+  kind: ChatterBubbleKind;
+  x: number;
+  y: number;
+  postId?: string;
+  postTitle?: string;
+};
+
 export type TownSceneProps = {
   posts: TownPostSummary[];
   layout?: TownLayout;
@@ -66,6 +78,13 @@ export type TownSceneProps = {
   matchingPostIds?: readonly string[];
   newPostIds?: readonly string[];
   guidePostId?: string;
+  arcSource?: TownTarget;
+  relatedPostIds?: readonly string[];
+  tourPostIds?: readonly string[];
+  hotPostIds?: readonly string[];
+  readPostIds?: readonly string[];
+  chatterEnabled?: boolean;
+  onOpenChatterPost?: (postId: string) => void;
   colorMode: 'day' | 'night';
   season: Season;
   weatherMode?: TownWeatherMode;
