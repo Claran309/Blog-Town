@@ -11,10 +11,21 @@ import type {
 import type { ArticleSection } from '../lib/markdown';
 import TownLoading from './TownLoading';
 import TownHud from './TownHud';
+import TownChronicleCard from './TownChronicleCard';
 import CompanionWhisper from './CompanionWhisper';
 import SidebarImage from './SidebarImage';
 import { requestTownFonts } from '../lib/town-fonts';
 import { loadTownLayout, primeTownLayout } from '../lib/town-layout-client';
+import { articlePath, readTownTraffic, type ViewSnapshot } from '../lib/views';
+import { composeTownPostcard, downloadBlobOrUrl } from '../lib/postcard';
+import {
+  TOWN_TOUR_ROUTES,
+  getFriendResonancePostIds,
+  getRelatedPostIds,
+  loadReadPostIds,
+  markPostRead,
+  type TownTourRoute,
+} from '../data/town-relations';
 import { updatePageMeta } from './page-meta';
 import { useTownNavigation, type MainSurface } from './useTownNavigation';
 import { useNewPostIds } from './useNewPostIds';
@@ -73,8 +84,15 @@ type TownStageProps = TownSceneProps & {
   onOpenArticle: (id: string) => void;
   onCycleWeather: () => void;
   onToggleQuality: () => void;
+  tours: readonly TownTourRoute[];
+  activeTourId?: string;
+  onSelectTour: (tourId?: string) => void;
+  onNextTourStop: () => void;
+  onCapturePostcard: () => void;
+  postcardBusy: boolean;
   onCloseTouchPreview: () => void;
   companionWhisperOpen?: boolean;
+  chronicleOpen?: boolean;
   onDismissCompanion?: () => void;
   onSceneReady: () => void;
   onSceneError: () => void;
@@ -98,8 +116,15 @@ function TownStage({
   onOpenArticle,
   onCycleWeather,
   onToggleQuality,
+  tours,
+  activeTourId,
+  onSelectTour,
+  onNextTourStop,
+  onCapturePostcard,
+  postcardBusy,
   onCloseTouchPreview,
   companionWhisperOpen,
+  chronicleOpen,
   onDismissCompanion,
   onSceneReady,
   onSceneError,
@@ -177,7 +202,14 @@ function TownStage({
           onCycleWeather={onCycleWeather}
           qualityMode={qualityMode}
           onToggleQuality={onToggleQuality}
-          touchPreviewOpen={Boolean(touchPost || touchPlaceId || companionWhisperOpen)}
+          tours={tours}
+          activeTourId={activeTourId}
+          readPostIds={sceneProps.readPostIds}
+          onSelectTour={onSelectTour}
+          onNextTourStop={onNextTourStop}
+          onCapturePostcard={onCapturePostcard}
+          postcardBusy={postcardBusy}
+          touchPreviewOpen={Boolean(touchPost || touchPlaceId || companionWhisperOpen || chronicleOpen)}
           ready={settled}
         />
       )}
@@ -209,7 +241,18 @@ function TownStage({
               </a>
             </>
           ) : (
-            <PlaceSummary id={touchPlaceId!} layout={sceneProps.layout} />
+            <>
+              <PlaceSummary id={touchPlaceId!} layout={sceneProps.layout} />
+              {touchPlaceId === 'chronicle' && (
+                <button
+                  type="button"
+                  className="touch-preview-read touch-preview-btn"
+                  onClick={() => sceneProps.onSelectTarget({ kind: 'place', id: 'chronicle' })}
+                >
+                  查看镇志 {icon('arrow')}
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -431,9 +474,29 @@ export default function TownBlogApp({
   const companionRestoreView = useRef<(() => void) | undefined>(undefined);
   const companionVisitTokenRef = useRef(0);
 
+  const [readPostIds, setReadPostIds] = useState<string[]>([]);
+  const [townTraffic, setTownTraffic] = useState<ViewSnapshot>();
+  const [activeTourId, setActiveTourId] = useState<string>();
+  const tourCursorRef = useRef(-1);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const chronicleRestoreView = useRef<(() => void) | undefined>(undefined);
+  const chronicleVisitTokenRef = useRef(0);
+  const [postcardBusy, setPostcardBusy] = useState(false);
+  const [postcardToast, setPostcardToast] = useState<string | null>(null);
+  const postcardToastTimerRef = useRef<number | undefined>(undefined);
+
   const clearCompanionRevealTimer = useCallback(() => {
     window.clearTimeout(companionRevealTimer.current);
     companionRevealTimer.current = undefined;
+  }, []);
+
+  const closeChronicle = useCallback((restoreCamera = true) => {
+    chronicleVisitTokenRef.current += 1;
+    setChronicleOpen(false);
+    townSceneRef.current?.cancelFocus();
+    const restore = chronicleRestoreView.current;
+    chronicleRestoreView.current = undefined;
+    if (restoreCamera) restore?.();
   }, []);
 
   const closeCompanionWhisper = useCallback(
@@ -451,7 +514,30 @@ export default function TownBlogApp({
     [clearCompanionRevealTimer],
   );
 
-  useEffect(() => () => clearCompanionRevealTimer(), [clearCompanionRevealTimer]);
+  useEffect(
+    () => () => {
+      clearCompanionRevealTimer();
+      if (postcardToastTimerRef.current !== undefined) {
+        window.clearTimeout(postcardToastTimerRef.current);
+      }
+    },
+    [clearCompanionRevealTimer],
+  );
+
+  useEffect(() => {
+    setReadPostIds(loadReadPostIds());
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const paths = posts.map((post) => articlePath(post.id));
+    void readTownTraffic(paths).then((snapshot) => {
+      if (!cancelled) setTownTraffic(snapshot);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [posts]);
 
   useEffect(() => {
     try {
@@ -675,6 +761,12 @@ export default function TownBlogApp({
     updatePageMeta(surface, selectedPost);
   }, [selectedPost, surface]);
 
+  useEffect(() => {
+    if (surface === 'article' && selectedPostId) {
+      setReadPostIds(markPostRead(selectedPostId));
+    }
+  }, [selectedPostId, surface]);
+
   const newPostIds = useNewPostIds(posts, surface === 'article' ? selectedPost?.id : undefined);
   const { showGuide, markExplored } = useTownExploration();
   const guidePostId = showGuide ? sortedPosts[0]?.id : undefined;
@@ -690,17 +782,79 @@ export default function TownBlogApp({
   const sidebarModal = isMobile && mobileSidebarOpen;
   const highlightCategory = previewCategory ?? activeCategory;
   const highlightTag = previewTag ?? activeTag;
-  const matchingPostIds = useMemo(() => {
-    if (!query.trim() && !highlightCategory && !highlightTag) return undefined;
-    return sortedPosts
-      .filter(
-        (post) =>
-          (!query.trim() || (searchScores.get(post.id) ?? 0) > 0) &&
-          (!highlightCategory || post.category === highlightCategory) &&
-          (!highlightTag || post.tags.includes(highlightTag)),
-      )
+  const activeTour = useMemo(
+    () => TOWN_TOUR_ROUTES.find((route) => route.id === activeTourId),
+    [activeTourId],
+  );
+  const tourPostIds = useMemo(
+    () => activeTour?.postIds.filter((id) => postMap.has(id)),
+    [activeTour, postMap],
+  );
+  const hotPostIds = useMemo(() => {
+    if (townTraffic?.enabled) {
+      const ranked = posts
+        .map((post) => ({ id: post.id, views: townTraffic.views[articlePath(post.id)] ?? 0, words: post.wordCount }))
+        .filter((item) => item.views > 0)
+        .sort((a, b) => b.views - a.views || b.words - a.words)
+        .slice(0, 5)
+        .map((item) => item.id);
+      if (ranked.length > 0) return ranked;
+    }
+    const flagship = posts
+      .filter((post) => post.wordCount >= 5000)
+      .sort((a, b) => b.wordCount - a.wordCount)
+      .slice(0, 4)
       .map((post) => post.id);
-  }, [query, highlightCategory, highlightTag, sortedPosts, searchScores]);
+    if (flagship.length > 0) return flagship;
+    return [...posts]
+      .sort((a, b) => b.wordCount - a.wordCount)
+      .slice(0, 4)
+      .map((post) => post.id);
+  }, [posts, townTraffic]);
+
+  const hoveredFriend = useMemo(
+    () => (hoveredPlaceId?.startsWith('friend:') ? friendLinks.find((item) => `friend:${item.id}` === hoveredPlaceId) : undefined),
+    [hoveredPlaceId],
+  );
+  const friendResonanceIds = useMemo(
+    () => (hoveredFriend ? getFriendResonancePostIds(hoveredFriend, posts, 6) : []),
+    [hoveredFriend, posts],
+  );
+  const { arcSource, relatedPostIds } = useMemo<{ arcSource?: TownTarget; relatedPostIds?: string[] }>(() => {
+    if (activeTourId) return {};
+    if (hoveredPlaceId?.startsWith('friend:') && friendResonanceIds.length > 0) {
+      return {
+        arcSource: { kind: 'place', id: hoveredPlaceId },
+        relatedPostIds: friendResonanceIds.slice(0, 3),
+      };
+    }
+    if (hoveredPostId) {
+      const related = getRelatedPostIds(hoveredPostId, posts, 4);
+      if (related.length > 0) {
+        return {
+          arcSource: { kind: 'post', id: hoveredPostId },
+          relatedPostIds: related,
+        };
+      }
+    }
+    return {};
+  }, [activeTourId, friendResonanceIds, hoveredPlaceId, hoveredPostId, posts]);
+
+  const matchingPostIds = useMemo(() => {
+    if (activeTourId && tourPostIds && tourPostIds.length > 0) return tourPostIds;
+    if (friendResonanceIds.length > 0) return friendResonanceIds;
+    if (query.trim() || highlightCategory || highlightTag) {
+      return sortedPosts
+        .filter(
+          (post) =>
+            (!query.trim() || (searchScores.get(post.id) ?? 0) > 0) &&
+            (!highlightCategory || post.category === highlightCategory) &&
+            (!highlightTag || post.tags.includes(highlightTag)),
+        )
+        .map((post) => post.id);
+    }
+    return undefined;
+  }, [activeTourId, tourPostIds, friendResonanceIds, query, highlightCategory, highlightTag, sortedPosts, searchScores]);
   const sidebarPosts =
     sidebarPanel === 'category-posts'
       ? sortedPosts.filter((post) => post.category === sidebarCategory)
@@ -773,6 +927,11 @@ export default function TownBlogApp({
       if (event.key === 'Escape') {
         if (document.querySelector('.image-lightbox-backdrop')) return;
         pendingArticle.current = undefined;
+        if (chronicleRestoreView.current) {
+          closeChronicle(true);
+        } else {
+          setChronicleOpen(false);
+        }
         if (companionRestoreView.current || companionRevealTimer.current !== undefined) {
           closeCompanionWhisper(true);
         } else {
@@ -817,6 +976,8 @@ export default function TownBlogApp({
       setCompanionWhisperVisible(false);
       setActiveCompanionId(undefined);
       setCompanionAnchor(undefined);
+      chronicleRestoreView.current = undefined;
+      setChronicleOpen(false);
     }
   }, [clearCompanionRevealTimer, navigation]);
 
@@ -898,7 +1059,48 @@ export default function TownBlogApp({
     const entry = pendingPlace.current;
     if (entry && !townSceneRef.current?.focusPlace(entry.id, finishPlace, cancelPlace)) finishPlace();
   };
+  const openChronicle = () => {
+    chronicleVisitTokenRef.current += 1;
+    const visitToken = chronicleVisitTokenRef.current;
+    cancelPlace();
+    closeCompanionWhisper(false);
+    setOpenDiaryId(undefined);
+    setOpenDiaryTarget(undefined);
+    setTouchTarget(undefined);
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    setMobileSidebarOpen(false);
+    const fromTown = surface === 'town' && window.location.pathname === '/';
+    if (fromTown && !chronicleRestoreView.current) {
+      const camera = getTownCamera();
+      if (camera) chronicleRestoreView.current = townSceneRef.current?.captureReturnView(camera);
+    }
+    const reveal = () => {
+      if (visitToken !== chronicleVisitTokenRef.current) return;
+      setChronicleOpen(true);
+    };
+    if (!fromTown || reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      reveal();
+      return;
+    }
+    const started = townSceneRef.current?.focusPlace(
+      'chronicle',
+      reveal,
+      () => {
+        if (visitToken !== chronicleVisitTokenRef.current) return;
+        setChronicleOpen(false);
+        chronicleRestoreView.current = undefined;
+      },
+      1.95,
+    );
+    if (!started) reveal();
+  };
+
   const selectPlace = (id: string) => {
+    if (id === 'chronicle') {
+      openChronicle();
+      return;
+    }
     if (id === 'about' && surface === 'about') {
       setMobileSidebarOpen(false);
       return;
@@ -933,6 +1135,7 @@ export default function TownBlogApp({
     navigateTo(nextSurface, postId, hash);
     cancelPlace();
     closeCompanionWhisper(false);
+    closeChronicle(false);
     townSceneRef.current?.cancelFocus();
     setMobileSidebarOpen(false);
     setTouchTarget(undefined);
@@ -951,6 +1154,7 @@ export default function TownBlogApp({
     const entry = { id, camera };
     cancelPlace();
     closeCompanionWhisper(false);
+    closeChronicle(false);
     void loadArticle(id).catch(() => {});
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
@@ -990,6 +1194,8 @@ export default function TownBlogApp({
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
     setTouchTarget(undefined);
+    setActiveTourId(undefined);
+    tourCursorRef.current = -1;
     setActiveCategory(category);
     setActiveTag(undefined);
     setSidebarCategory(category);
@@ -1002,6 +1208,8 @@ export default function TownBlogApp({
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
     setTouchTarget(undefined);
+    setActiveTourId(undefined);
+    tourCursorRef.current = -1;
     setActiveCategory(category);
     setActiveTag(undefined);
     setHoveredTarget(undefined);
@@ -1011,10 +1219,98 @@ export default function TownBlogApp({
       if (!category) setSidebarPanel('categories');
     }
   };
+  const handleSelectTour = (tourId?: string) => {
+    setActiveTourId(tourId);
+    tourCursorRef.current = -1;
+    if (tourId) {
+      setActiveCategory(undefined);
+      setActiveTag(undefined);
+      setPreviewCategory(undefined);
+      setPreviewTag(undefined);
+      setTouchTarget(undefined);
+      setHoveredTarget(undefined);
+      setHoverAnchor(undefined);
+      closeCompanionWhisper(false);
+      closeChronicle(false);
+    }
+  };
+  const handleNextTourStop = () => {
+    if (!tourPostIds?.length) return;
+    const readSet = new Set(readPostIds);
+    const total = tourPostIds.length;
+    let nextIndex = -1;
+    for (let offset = 1; offset <= total; offset += 1) {
+      const candidate = (tourCursorRef.current + offset) % total;
+      if (!readSet.has(tourPostIds[candidate])) {
+        nextIndex = candidate;
+        break;
+      }
+    }
+    if (nextIndex === -1) {
+      nextIndex = (tourCursorRef.current + 1) % total;
+    }
+    tourCursorRef.current = nextIndex;
+    const nextPostId = tourPostIds[nextIndex];
+    if (!nextPostId) return;
+    closeCompanionWhisper(false);
+    closeChronicle(false);
+    setTouchTarget(undefined);
+    prefetchArticle(nextPostId);
+    const plot = resolvedLayout?.plots.find(
+      (item) => item.postId === nextPostId || item.seriesPostIds?.includes(nextPostId),
+    );
+    if (plot) {
+      townSceneRef.current?.panToPoint(plot.x, plot.z, 1.9);
+    }
+    if (isMobile) {
+      setTouchTarget({ kind: 'post', id: nextPostId });
+      setHoveredTarget(undefined);
+      setHoverAnchor(undefined);
+    } else {
+      setHoveredTarget({ kind: 'post', id: nextPostId });
+      setHoverAnchor(undefined);
+    }
+  };
+  const handleCapturePostcard = async () => {
+    if (postcardBusy || !townSceneRef.current) return;
+    setPostcardBusy(true);
+    const showToast = (message: string) => {
+      setPostcardToast(message);
+      if (postcardToastTimerRef.current !== undefined) {
+        window.clearTimeout(postcardToastTimerRef.current);
+      }
+      postcardToastTimerRef.current = window.setTimeout(() => {
+        setPostcardToast(null);
+        postcardToastTimerRef.current = undefined;
+      }, 2200);
+    };
+    try {
+      const rawCapture = await townSceneRef.current.capturePostcard();
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const postcardUrl = await composeTownPostcard(rawCapture, {
+        title: `${siteConfig.title} · 积木小镇`,
+        seasonLabel: `${SEASON_PROFILES[season].label}季`,
+        colorMode,
+        dateText: `${yyyy}.${mm}.${dd}`,
+        hostLabel: 'www.claran-blog.work',
+      });
+      downloadBlobOrUrl(postcardUrl, `claran-town-${yyyy}${mm}${dd}.png`);
+      showToast('明信片已保存 ✓');
+    } catch {
+      showToast('明信片生成失败，请稍后重试');
+    } finally {
+      setPostcardBusy(false);
+    }
+  };
   const chooseTag = (tag?: string) => {
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
     setTouchTarget(undefined);
+    setActiveTourId(undefined);
+    tourCursorRef.current = -1;
     setActiveTag(tag);
     setActiveCategory(undefined);
     setSidebarTag(tag);
@@ -1032,6 +1328,8 @@ export default function TownBlogApp({
     setQuery('');
     setActiveCategory(undefined);
     setActiveTag(undefined);
+    setActiveTourId(undefined);
+    tourCursorRef.current = -1;
     setSidebarCategory(undefined);
     setSidebarTag(undefined);
     setSearchOpen(false);
@@ -1075,6 +1373,7 @@ export default function TownBlogApp({
     const visitToken = companionVisitTokenRef.current;
     clearCompanionRevealTimer();
     cancelPlace();
+    closeChronicle(false);
     setOpenDiaryId(undefined);
     setOpenDiaryTarget(undefined);
     setTouchTarget(undefined);
@@ -1190,6 +1489,7 @@ export default function TownBlogApp({
       return;
     }
     closeCompanionWhisper(false);
+    closeChronicle(false);
     const target: TownTarget = { kind: 'diary', id };
     setOpenDiaryId(id);
     setOpenDiaryTarget(target);
@@ -1206,6 +1506,7 @@ export default function TownBlogApp({
   };
   const openMobileSidebar = () => {
     closeCompanionWhisper(false);
+    closeChronicle(false);
     setHoveredTarget(undefined);
     setHoverAnchor(undefined);
     setTouchTarget(undefined);
@@ -1683,11 +1984,22 @@ export default function TownBlogApp({
                   target={openDiaryTarget ?? touchTarget ?? hoveredTarget}
                   diaryMode={diaryMode}
                   matchingPostIds={matchingPostIds}
+                  arcSource={arcSource}
+                  relatedPostIds={relatedPostIds}
+                  tourPostIds={tourPostIds}
+                  hotPostIds={hotPostIds}
+                  readPostIds={readPostIds}
+                  chatterEnabled={!activeCompanionId && !chronicleOpen && !openDiaryId && !touchTarget}
+                  onOpenChatterPost={(id) => {
+                    markExplored();
+                    openArticle(id);
+                  }}
                   onHoverTarget={onHoverTarget}
                   onResolveTargetAnchor={onResolveTargetAnchor}
                   onSelectTarget={selectSceneTarget}
                   onSelectEmpty={() => {
                     if (activeCompanionId) closeCompanionWhisper(true);
+                    if (chronicleOpen) closeChronicle(true);
                   }}
                   sceneRef={townSceneRef}
                   posts={posts}
@@ -1709,13 +2021,23 @@ export default function TownBlogApp({
                   qualityMode={qualityMode}
                   onCycleWeather={cycleWeatherMode}
                   onToggleQuality={toggleQualityMode}
+                  tours={TOWN_TOUR_ROUTES}
+                  activeTourId={activeTourId}
+                  onSelectTour={handleSelectTour}
+                  onNextTourStop={handleNextTourStop}
+                  onCapturePostcard={() => void handleCapturePostcard()}
+                  postcardBusy={postcardBusy}
                   reducedMotion={reducedMotion}
                   hoveredPost={hoveredPost}
                   hoverAnchor={hoverAnchor}
                   touchPost={touchPost}
                   touchPlaceId={touchPlaceId}
                   companionWhisperOpen={Boolean(activeCompanionId)}
-                  onDismissCompanion={() => closeCompanionWhisper(false)}
+                  chronicleOpen={chronicleOpen}
+                  onDismissCompanion={() => {
+                    closeCompanionWhisper(false);
+                    closeChronicle(false);
+                  }}
                   onCloseTouchPreview={() => setTouchTarget(undefined)}
                 />
               ) : layoutError ? (
@@ -1902,6 +2224,27 @@ export default function TownBlogApp({
           onNextCompanion={handleNextCompanion}
           onClose={() => closeCompanionWhisper(true)}
         />
+      )}
+
+      {surface === 'town' && chronicleOpen && (
+        <TownChronicleCard
+          posts={posts}
+          readPostIds={readPostIds}
+          traffic={townTraffic}
+          onPrefetch={prefetchArticle}
+          onOpenPost={(postId) => {
+            closeChronicle(false);
+            markExplored();
+            openArticle(postId);
+          }}
+          onClose={() => closeChronicle(true)}
+        />
+      )}
+
+      {postcardToast && (
+        <div className="town-postcard-toast" role="status" aria-live="polite">
+          {postcardToast}
+        </div>
       )}
 
       {surface === 'town' && !openDiaryId && (
@@ -2319,6 +2662,14 @@ function PlaceSummary({ id, layout }: { id: string; layout?: TownLayout }) {
   }
   const friend = friendLinks.find((item) => `friend:${item.id}` === id);
   const feature = layout?.features?.find((item) => item.id === id);
+  if (id === 'chronicle') {
+    return (
+      <>
+        <strong>{feature?.title ?? '镇志迎客碑'}</strong>
+        <p>{feature?.summary ?? '点击查看建镇志与热门地标'}</p>
+      </>
+    );
+  }
   if (!friend && !feature) return null;
   return friend ? (
     <>

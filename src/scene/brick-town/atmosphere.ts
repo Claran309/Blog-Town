@@ -3,15 +3,18 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js'
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder.js';
+import { CreatePolyhedron } from '@babylonjs/core/Meshes/Builders/polyhedronBuilder.js';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder.js';
+import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder.js';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import { SEASON_PROFILES, type Season } from '../../data/town-seasons';
 import { daylightStep } from '../../data/town-daylight';
 import type { Point, TownCompanionEnclave } from '../../data/town-layout';
-import { GROUND_Y, type buildHouse } from './buildings';
+import { FLOOR_HEIGHT, GROUND_Y, type buildHouse } from './buildings';
 import { worldEdgeVisibility } from './edge-reveal';
 import { BrickKit, COLORS as C, COURSE as H, STUD as S } from './kit';
 import { randomFor } from './random';
@@ -24,6 +27,12 @@ type AtmosphereContext = {
   companions?: TownCompanionEnclave;
   seed: string;
   mobile: boolean;
+};
+
+export type AtmosphereArcSpec = {
+  from: { x: number; y: number; z: number };
+  to: { x: number; y: number; z: number };
+  color: string;
 };
 
 export type AtmosphereTickState = {
@@ -404,6 +413,196 @@ export function createTownAtmosphere({ scene, world, houses, companions, seed, m
     return gull;
   });
 
+  // 9. Dynamic 3D Light-Silk Arcs (knowledge links, friend resonance, tour routes).
+  const arcTubeMaterials = new Map<string, StandardMaterial>();
+  const arcBeadMaterials = new Map<string, StandardMaterial>();
+  const getArcMaterials = (hex: string) => {
+    let tubeMat = arcTubeMaterials.get(hex);
+    if (!tubeMat) {
+      tubeMat = new StandardMaterial(`atmosphere:arc-tube:${hex}`, scene);
+      tubeMat.disableLighting = true;
+      tubeMat.emissiveColor = Color3.FromHexString(hex);
+      tubeMat.alpha = 0.72;
+      tubeMat.alphaMode = Engine.ALPHA_ADD;
+      tubeMat.disableDepthWrite = true;
+      tubeMat.backFaceCulling = false;
+      arcTubeMaterials.set(hex, tubeMat);
+    }
+    let beadMat = arcBeadMaterials.get(hex);
+    if (!beadMat) {
+      beadMat = new StandardMaterial(`atmosphere:arc-bead:${hex}`, scene);
+      beadMat.disableLighting = true;
+      beadMat.emissiveColor = Color3.Lerp(Color3.FromHexString(hex), Color3.White(), 0.35);
+      beadMat.alpha = 0.96;
+      beadMat.alphaMode = Engine.ALPHA_ADD;
+      beadMat.disableDepthWrite = true;
+      arcBeadMaterials.set(hex, beadMat);
+    }
+    return { tubeMat, beadMat };
+  };
+
+  type LiveArc = {
+    tube: Mesh;
+    midX: number;
+    midZ: number;
+    from: { x: number; y: number; z: number };
+    to: { x: number; y: number; z: number };
+    apexLift: number;
+    beads: Array<{ mesh: Mesh; offset: number; speed: number }>;
+  };
+  let liveArcs: LiveArc[] = [];
+  let lastArcSignature = '';
+
+  function clearArcs() {
+    for (const arc of liveArcs) {
+      arc.tube.dispose();
+      for (const bead of arc.beads) bead.mesh.dispose();
+    }
+    liveArcs = [];
+  }
+
+  function setArcs(arcs: readonly AtmosphereArcSpec[]) {
+    const signature = arcs.map((a) =>
+      `${a.from.x.toFixed(2)},${a.from.y.toFixed(2)},${a.from.z.toFixed(2)}>${a.to.x.toFixed(2)},${a.to.y.toFixed(2)},${a.to.z.toFixed(2)}:${a.color}`,
+    ).join('|');
+    if (signature === lastArcSignature) return;
+    lastArcSignature = signature;
+    clearArcs();
+
+    const segments = 18;
+    const beadsPerArc = mobile ? 1 : 2;
+    arcs.forEach((spec, idx) => {
+      const dist = Math.hypot(spec.to.x - spec.from.x, spec.to.z - spec.from.z);
+      if (dist < 0.35) return;
+      const apexLift = Math.min(5.2, Math.max(1.5, dist * 0.27));
+      const path: Vector3[] = [];
+      for (let s = 0; s <= segments; s++) {
+        const t = s / segments;
+        path.push(new Vector3(
+          spec.from.x + (spec.to.x - spec.from.x) * t,
+          spec.from.y + (spec.to.y - spec.from.y) * t + Math.sin(t * Math.PI) * apexLift,
+          spec.from.z + (spec.to.z - spec.from.z) * t,
+        ));
+      }
+      const { tubeMat, beadMat } = getArcMaterials(spec.color);
+      const tube = CreateTube(`atmosphere:arc:${idx}`, {
+        path,
+        radius: 0.042,
+        tessellation: mobile ? 6 : 8,
+        updatable: false,
+      }, scene);
+      tube.material = tubeMat;
+      tube.isPickable = false;
+      tube.receiveShadows = false;
+      tube.computeWorldMatrix(true);
+      tube.freezeWorldMatrix();
+
+      const beads: LiveArc['beads'] = [];
+      for (let b = 0; b < beadsPerArc; b++) {
+        const bead = CreateSphere(`atmosphere:arc-bead:${idx}:${b}`, { segments: 5, diameter: 0.16 }, scene);
+        bead.material = beadMat;
+        bead.isPickable = false;
+        bead.receiveShadows = false;
+        beads.push({
+          mesh: bead,
+          offset: b / beadsPerArc + idx * 0.17,
+          speed: 0.34 + (idx % 3) * 0.04,
+        });
+      }
+      liveArcs.push({
+        tube,
+        midX: (spec.from.x + spec.to.x) / 2,
+        midZ: (spec.from.z + spec.to.z) / 2,
+        from: spec.from,
+        to: spec.to,
+        apexLift,
+        beads,
+      });
+    });
+  }
+
+  // 10. Dynamic Hot Porch String Lights (Traffic Thermometer on up to 5 popular houses).
+  const houseByPlotId = new Map(houses.map((house) => [house.plot.id, house]));
+  const hotBulbMaterial = new StandardMaterial('atmosphere:hot-bulb', scene);
+  hotBulbMaterial.disableLighting = true;
+  hotBulbMaterial.emissiveColor = Color3.FromHexString('#ffd466');
+  hotBulbMaterial.diffuseColor = Color3.FromHexString('#ffe79a');
+  hotBulbMaterial.alpha = 0.94;
+  disposables.push(hotBulbMaterial);
+
+  let hotBulbs: Array<{ mesh: Mesh; x: number; z: number; phase: number }> = [];
+  let lastHotSignature = '';
+
+  function clearHotPlots() {
+    for (const bulb of hotBulbs) bulb.mesh.dispose();
+    hotBulbs = [];
+  }
+
+  function setHotPlots(plotIds: ReadonlySet<string>) {
+    const picked = Array.from(plotIds).filter((id) => houseByPlotId.has(id)).slice(0, 5);
+    const signature = [...picked].sort().join(',');
+    if (signature === lastHotSignature) return;
+    lastHotSignature = signature;
+    clearHotPlots();
+
+    picked.forEach((plotId, hIdx) => {
+      const house = houseByPlotId.get(plotId)!;
+      const eaveY = GROUND_Y + H / 3 + FLOOR_HEIGHT - H * 0.25;
+      const frontZ = house.plot.z + house.plot.depth / 2 + 0.06;
+      const halfSpan = house.plot.width * 0.36;
+      for (let i = 0; i < 4; i++) {
+        const u = i / 3; // 0, 1/3, 2/3, 1
+        const sag = Math.sin(u * Math.PI) * 0.085;
+        const bx = house.plot.x + (u * 2 - 1) * halfSpan;
+        const by = eaveY - sag;
+        const bulb = CreateSphere(`atmosphere:hot-bulb:${hIdx}:${i}`, { segments: 4, diameter: 0.115 }, scene);
+        bulb.position.set(bx, by, frontZ);
+        bulb.material = hotBulbMaterial;
+        bulb.isPickable = false;
+        bulb.receiveShadows = false;
+        bulb.computeWorldMatrix(true);
+        bulb.freezeWorldMatrix();
+        hotBulbs.push({ mesh: bulb, x: house.plot.x, z: house.plot.z, phase: hIdx * 1.4 + i * 0.95 });
+      }
+    });
+  }
+
+  // 11. Local Read Footprints (Refined Floating Mint-Gold Diamond Pin above read buildings).
+  const readPinMaterial = new StandardMaterial('atmosphere:read-pin', scene);
+  readPinMaterial.disableLighting = true;
+  readPinMaterial.emissiveColor = Color3.FromHexString('#7ef2c8');
+  readPinMaterial.diffuseColor = Color3.FromHexString('#c6f7e2');
+  readPinMaterial.alpha = 0.80;
+  disposables.push(readPinMaterial);
+
+  let readPins: Array<{ mesh: Mesh; x: number; baseY: number; z: number; phase: number }> = [];
+  let lastReadSignature = '';
+
+  function clearReadPlots() {
+    for (const pin of readPins) pin.mesh.dispose();
+    readPins = [];
+  }
+
+  function setReadPlots(plotIds: ReadonlySet<string>) {
+    const picked = Array.from(plotIds).filter((id) => houseByPlotId.has(id)).sort();
+    const signature = picked.join(',');
+    if (signature === lastReadSignature) return;
+    lastReadSignature = signature;
+    clearReadPlots();
+
+    picked.forEach((plotId, idx) => {
+      const house = houseByPlotId.get(plotId)!;
+      const baseY = GROUND_Y + house.roofY + 0.56;
+      const pin = CreatePolyhedron(`atmosphere:read-pin:${idx}`, { type: 1, size: 0.13 }, scene);
+      pin.scaling.set(0.84, 1.32, 0.84);
+      pin.position.set(house.plot.x, baseY, house.plot.z);
+      pin.material = readPinMaterial;
+      pin.isPickable = false;
+      pin.receiveShadows = false;
+      readPins.push({ mesh: pin, x: house.plot.x, baseY, z: house.plot.z, phase: idx * 1.15 });
+    });
+  }
+
   function burstPondBubbles() {
     pondBurst = 1;
   }
@@ -580,13 +779,77 @@ export function createTownAtmosphere({ scene, world, houses, companions, seed, m
       const reveal = worldEdgeVisibility(scene, x, 0, z);
       for (const mesh of gull.meshes) mesh.visibility = dayFactor * Math.max(0.25, reveal);
     }
+
+    // 9. Animated 3D light-silk arcs & sliding energy beads
+    for (const arc of liveArcs) {
+      const reveal = Math.max(
+        worldEdgeVisibility(scene, arc.from.x, 0, arc.from.z),
+        worldEdgeVisibility(scene, arc.to.x, 0, arc.to.z),
+        worldEdgeVisibility(scene, arc.midX, 0, arc.midZ),
+      );
+      const show = reveal > 0.05;
+      arc.tube.setEnabled(show);
+      if (show) {
+        arc.tube.visibility = (0.72 + night * 0.24) * reveal;
+      }
+      arc.beads.forEach((bead, bIdx) => {
+        bead.mesh.setEnabled(show);
+        if (!show) return;
+        const t = reducedMotion
+          ? (bIdx === 0 ? 0.35 : 0.72)
+          : (elapsed * bead.speed + bead.offset) % 1;
+        bead.mesh.position.set(
+          arc.from.x + (arc.to.x - arc.from.x) * t,
+          arc.from.y + (arc.to.y - arc.from.y) * t + Math.sin(t * Math.PI) * arc.apexLift,
+          arc.from.z + (arc.to.z - arc.from.z) * t,
+        );
+        const edgeFade = Math.sin(t * Math.PI);
+        bead.mesh.visibility = Math.max(0.25, edgeFade) * reveal;
+      });
+    }
+
+    // 10. Hot porch string lights gentle twinkle
+    for (const bulb of hotBulbs) {
+      const reveal = worldEdgeVisibility(scene, bulb.x, 0, bulb.z);
+      const show = reveal > 0.05;
+      bulb.mesh.setEnabled(show);
+      if (!show) continue;
+      const twinkle = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(elapsed * 3.1 + bulb.phase);
+      bulb.mesh.visibility = (0.72 + night * 0.28) * twinkle * reveal;
+    }
+
+    // 11. Local read footprint floating mint-gold diamond pins
+    for (const pin of readPins) {
+      const reveal = worldEdgeVisibility(scene, pin.x, 0, pin.z);
+      const show = reveal > 0.05;
+      pin.mesh.setEnabled(show);
+      if (!show) continue;
+      if (reducedMotion) {
+        pin.mesh.position.y = pin.baseY;
+        pin.mesh.rotation.y = pin.phase;
+      } else {
+        pin.mesh.position.y = pin.baseY + Math.sin(elapsed * 1.9 + pin.phase) * 0.08;
+        pin.mesh.rotation.y = elapsed * 0.85 + pin.phase;
+      }
+      pin.mesh.visibility = (0.74 + night * 0.18) * reveal;
+    }
   }
 
   return {
     excludeFromGlow,
     burstPondBubbles,
+    setArcs,
+    setHotPlots,
+    setReadPlots,
     tick,
     dispose() {
+      clearArcs();
+      clearHotPlots();
+      clearReadPlots();
+      for (const mat of arcTubeMaterials.values()) mat.dispose();
+      for (const mat of arcBeadMaterials.values()) mat.dispose();
+      arcTubeMaterials.clear();
+      arcBeadMaterials.clear();
       for (const item of disposables) item.dispose();
     },
   };

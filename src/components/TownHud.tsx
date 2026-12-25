@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TownPostSummary, TownQualityMode, TownWeatherMode } from '../scene/brick-town/types';
+import type { TownTourRoute } from '../data/town-relations';
 
 export type TownHudProps = {
   posts: TownPostSummary[];
@@ -24,6 +25,13 @@ export type TownHudProps = {
   onCycleWeather: () => void;
   qualityMode: TownQualityMode;
   onToggleQuality: () => void;
+  tours?: readonly TownTourRoute[];
+  activeTourId?: string;
+  readPostIds?: readonly string[];
+  onSelectTour?: (tourId?: string) => void;
+  onNextTourStop?: () => void;
+  onCapturePostcard?: () => void;
+  postcardBusy?: boolean;
   touchPreviewOpen: boolean;
   ready: boolean;
 };
@@ -89,10 +97,19 @@ export default function TownHud({
   onCycleWeather,
   qualityMode,
   onToggleQuality,
+  tours,
+  activeTourId,
+  readPostIds = [],
+  onSelectTour,
+  onNextTourStop,
+  onCapturePostcard,
+  postcardBusy = false,
   touchPreviewOpen,
   ready,
 }: TownHudProps) {
   const [recentOpen, setRecentOpen] = useState(false);
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
+  const legendRef = useRef<HTMLDivElement>(null);
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -102,20 +119,51 @@ export default function TownHud({
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hans-CN'));
   }, [posts]);
 
+  const readSet = useMemo(() => new Set(readPostIds), [readPostIds]);
+  const validPostIds = useMemo(() => new Set(posts.map((post) => post.id)), [posts]);
+  const availableTours = useMemo(
+    () =>
+      (tours ?? [])
+        .map((route) => {
+          const validStops = route.postIds.filter((id) => validPostIds.has(id));
+          const readCount = validStops.filter((id) => readSet.has(id)).length;
+          return { route, total: validStops.length, readCount };
+        })
+        .filter((entry) => entry.total > 0),
+    [posts, readSet, tours, validPostIds],
+  );
+  const activeTourEntry = useMemo(
+    () => (activeTourId ? availableTours.find((entry) => entry.route.id === activeTourId) : undefined),
+    [activeTourId, availableTours],
+  );
+
   const latestPosts = useMemo(() => posts.slice(0, 5), [posts]);
   const weather = WEATHER_META[weatherMode];
 
   useEffect(() => {
-    if (!recentOpen) return;
+    if (!recentOpen && !tourMenuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setRecentOpen(false);
-        onHoverPost(undefined);
+        if (tourMenuOpen) setTourMenuOpen(false);
+        if (recentOpen) {
+          setRecentOpen(false);
+          onHoverPost(undefined);
+        }
       }
     };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!tourMenuOpen) return;
+      const target = event.target;
+      if (target instanceof Node && legendRef.current?.contains(target)) return;
+      setTourMenuOpen(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onHoverPost, recentOpen]);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [onHoverPost, recentOpen, tourMenuOpen]);
 
   return (
     <div
@@ -123,15 +171,19 @@ export default function TownHud({
       inert={!ready}
       aria-label="小镇交互控制"
     >
-      {/* Top-Left: Category District Legend */}
+      {/* Top-Left: Category District Legend & Curated Tour Routes */}
       {categoryCounts.length > 0 && (
-        <div className="town-hud-legend" role="region" aria-label="分类街区图例">
+        <div ref={legendRef} className="town-hud-legend" role="region" aria-label="分类街区图例与漫游路线">
           <div className="town-hud-pills">
             <button
               type="button"
-              className={`town-hud-pill ${!activeCategory ? 'is-active' : ''}`}
-              aria-pressed={!activeCategory}
-              onClick={() => onSelectCategory(undefined)}
+              className={`town-hud-pill ${!activeCategory && !activeTourEntry ? 'is-active' : ''}`}
+              aria-pressed={!activeCategory && !activeTourEntry}
+              onClick={() => {
+                onSelectTour?.(undefined);
+                onSelectCategory(undefined);
+                setTourMenuOpen(false);
+              }}
               onPointerEnter={(event) => {
                 if (event.pointerType === 'mouse') onCategoryPreview(undefined);
               }}
@@ -155,14 +207,103 @@ export default function TownHud({
                   }}
                   onFocus={() => onCategoryPreview(category)}
                   onBlur={() => onCategoryPreview(undefined)}
-                  onClick={() => onSelectCategory(isActive ? undefined : category)}
+                  onClick={() => {
+                    onSelectTour?.(undefined);
+                    setTourMenuOpen(false);
+                    onSelectCategory(isActive ? undefined : category);
+                  }}
                 >
                   <span>{category}</span>
                   <b>{count}</b>
                 </button>
               );
             })}
+            {availableTours.length > 0 && onSelectTour && (
+              <button
+                type="button"
+                className={`town-hud-pill town-hud-tour-trigger ${activeTourEntry || tourMenuOpen ? 'is-active' : ''}`}
+                aria-expanded={tourMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setTourMenuOpen((open) => !open)}
+              >
+                <HudIcon d="M4 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0Zm12-12a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM8 18h4a4 4 0 0 0 0-8h-1a3 3 0 0 1 0-6h5" />
+                <span>路线</span>
+                {activeTourEntry && (
+                  <b>
+                    {activeTourEntry.readCount}/{activeTourEntry.total}
+                  </b>
+                )}
+              </button>
+            )}
           </div>
+
+          {tourMenuOpen && availableTours.length > 0 && onSelectTour && (
+            <div className="town-hud-tour-menu" role="menu" aria-label="精选主题漫游路线">
+              <div className="town-hud-tour-menu-head">
+                <span>精选主题路线</span>
+                {activeTourEntry && (
+                  <button
+                    type="button"
+                    className="town-hud-tour-clear"
+                    onClick={() => {
+                      onSelectTour(undefined);
+                      setTourMenuOpen(false);
+                    }}
+                  >
+                    退出路线
+                  </button>
+                )}
+              </div>
+              {availableTours.map(({ route, total, readCount }) => {
+                const isSelected = route.id === activeTourId;
+                return (
+                  <button
+                    key={route.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    className={`town-hud-tour-item ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onSelectTour(isSelected ? undefined : route.id);
+                      setTourMenuOpen(false);
+                    }}
+                  >
+                    <span className="town-hud-tour-item-top">
+                      <strong>{route.label}</strong>
+                      <b>
+                        {readCount}/{total}
+                      </b>
+                    </span>
+                    <span className="town-hud-tour-item-desc">{route.description}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeTourEntry && onSelectTour && (
+            <div className="town-hud-tour-bar" role="status" aria-label={`当前路线：${activeTourEntry.route.label}`}>
+              <span className="town-hud-tour-bar-dot" aria-hidden="true" />
+              <strong className="town-hud-tour-bar-title">{activeTourEntry.route.label}</strong>
+              <span className="town-hud-tour-bar-progress">
+                已读 {activeTourEntry.readCount}/{activeTourEntry.total}
+              </span>
+              {onNextTourStop && (
+                <button type="button" className="town-hud-tour-next" onClick={onNextTourStop}>
+                  下一站 →
+                </button>
+              )}
+              <button
+                type="button"
+                className="town-hud-tour-exit"
+                aria-label="退出路线"
+                title="退出路线"
+                onClick={() => onSelectTour(undefined)}
+              >
+                <HudIcon d="M6 6l12 12M18 6 6 18" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -315,6 +456,20 @@ export default function TownHud({
             <HudIcon d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3ZM12 12l8-4.5M12 12v9M12 12 4 7.5" />
             <span>{qualityMode === 'high' ? '高清' : '标准'}</span>
           </button>
+
+          {onCapturePostcard && (
+            <button
+              type="button"
+              className="town-hud-btn town-hud-postcard-btn"
+              disabled={postcardBusy}
+              aria-label="保存当前视角 3D 小镇明信片"
+              title="拍下当前视角，生成拍立得小镇明信片"
+              onClick={onCapturePostcard}
+            >
+              <HudIcon d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.8A1.5 1.5 0 0 1 11 3.5h2a1.5 1.5 0 0 1 1.3.7L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-8ZM12 15.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" />
+              <span>{postcardBusy ? '生成中…' : '明信片'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
