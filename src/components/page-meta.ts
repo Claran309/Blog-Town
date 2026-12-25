@@ -56,7 +56,10 @@ export function updatePageMeta(surface: MainSurface, selectedPost?: TownPostSumm
     selectedPost ? `/posts/${encodeURIComponent(selectedPost.id)}/` : surface === 'archive' ? '/posts/' : surface === 'about' ? '/about/' : surface === 'diary' ? '/diary/' : '/',
     siteConfig.siteUrl,
   ).href;
-  const cover = new URL(selectedPost?.cover ?? siteConfig.logo, siteConfig.siteUrl).href;
+  const cover = new URL(
+    selectedPost ? `/og/${encodeURIComponent(selectedPost.id)}.png` : '/og/site.png',
+    siteConfig.siteUrl,
+  ).href;
 
   document.title = pageTitle;
   setMeta('name', 'description', description);

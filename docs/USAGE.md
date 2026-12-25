@@ -65,7 +65,8 @@ npm run new -- "My New Post"
 | `tags` | 可选，字符串数组；无标签时写 `[]` 或省略 |
 | `draft` | `true` 不发布；省略或 `false` 才会进入发布候选 |
 | `series`、`seriesIndex` | 可选，必须一起填写；同一系列的序号从 `0` 开始且不能重复 |
-| `cover`、`coverAlt` | 可选；封面使用 `/` 开头的站点路径，建议填写替代文字 |
+| `cover`、`coverAlt` | 可选；封面使用 `/` 开头的站点路径，建议填写替代文字；构建时会自动合成 `1200×630` 社交分享图 `/og/<townId>.png` |
+| `media` | 可选，文章关联的多媒体清单（支持 `video` / `audio` / `bilibili`） |
 | `updatedAt` | 可选，最后更新时间 |
 | `featured` | 可选的保留字段，当前主题不按它排序 |
 
@@ -77,6 +78,42 @@ npm run new -- "My New Post"
 ![街景](/assets/posts/my-new-post/street.webp)
 [下载资料](/assets/posts/my-new-post/files/source.zip)
 ```
+
+### 多媒体清单（Frontmatter `media`）与外链对象存储
+
+文章支持在 Frontmatter 中声明 `media` 数组，用于在文章顶部展示关联的视频、音频或 B 站视频；`video` / `audio` 均默认 `preload="none"`，避免打开文章时抢占首屏带宽：
+
+```yaml
+media:
+  - type: bilibili
+    src: BV1xx411c7mD
+    title: 实战演示视频
+    duration: "12:34"
+  - type: video
+    src: https://cdn.example.com/blog/demo.mp4
+    poster: /assets/posts/my-post/poster.webp
+    title: 本地录屏回放
+    duration: "03:20"
+  - type: audio
+    src: https://cdn.example.com/blog/bgm.mp3
+    title: 伴奏片段
+    artist: Claran
+    duration: "02:45"
+```
+
+- `type` 支持 `video`、`audio`、`bilibili`；其中 `bilibili` 的 `src` 支持纯 `BV...` 编号或完整 `https://www.bilibili.com/video/BV...` 链接，`video` / `audio` 的 `src` 需以 `/`、`http://` 或 `https://` 开头。
+- **最佳实践**：体积较大的 MP4 / 音频文件建议托管到外部对象存储（如 Cloudflare R2、自建 MinIO 或阿里云 OSS），并在 `src` 中填写 `https://...` 外链地址，避免将大体积二进制媒体提交进 Git 仓库。
+
+### 图片批量优化脚本
+
+仓库内置 `scripts/optimize-images.mjs`，可将 `public/images/` 下的 PNG/JPG 自动转为 WebP（最大宽 1920px、quality 84），并同步重写 `src/content/posts/` 中的引用路径，仅在确认无残留引用后删除原图：
+
+```bash
+node scripts/optimize-images.mjs --dry-run   # 先预演，查看预计压缩体积与变更清单
+node scripts/optimize-images.mjs             # 正式执行转换与引用替换
+```
+
+转换规则会自动跳过动图、已存在同名 `.webp` 或转换后未变小的文件。
 
 ## 正文语法
 
@@ -111,12 +148,19 @@ npm run new -- "My New Post"
 ![[my-post#安装步骤]]
 ![[/assets/posts/my-post/photo.webp|360]]
 ![[/assets/posts/my-post/demo.mp4]]
+![[/assets/posts/my-post/theme.mp3]]
+![[https://cdn.example.com/blog/demo.mp4|演示录像]]
+![[bilibili:BV1xx411c7mD|B站视频标题]]
 ![[/assets/posts/my-post/guide.pdf#page=2]]
 ```
 
 `#标题` 可定位章节，重复标题可附上上级标题；`#^标识` 定位内容块。段落末尾写 `^example-block`，即可给该段命名；其他完整块也可在后方空一行单独写标识。块标识由英文字母、数字和短横线组成，文章内不可重复。引用会定位目标并展开必要的折叠内容；浏览器返回时恢复阅读位置。缺失引用会显示提示。
 
-独占一行的嵌入可以折叠，文章嵌入支持整篇、单个章节或内容块。图片、音频、视频和 PDF 可直接嵌入，其他附件显示链接；图片可用 `|360` 或 `|360x240` 指定尺寸。相对文件名先在当前文章的 `public/assets/posts/<文章源文件 ID>/` 查找。只读取公开目录中的资源；循环引用或过深嵌入会终止，并保留跳转入口。
+独占一行的嵌入可以折叠，文章嵌入支持整篇、单个章节或内容块。图片、音频、视频和 PDF 可直接嵌入，其他附件显示链接；图片可用 `|360` 或 `|360x240` 指定尺寸。
+- **B 站视频按需加载**：使用 `![[bilibili:BVxxxxxxxxxx|标题]]` 会渲染为点击触发卡片，仅在读者主动点击后才加载 B 站播放器 iframe，不影响首屏加载。
+- **本地与外链音视频**：`![[file.mp4]]`、`![[file.mp3]]` 及 `![[https://.../file.mp4]]` 均渲染原生 `<video>` / `<audio>` 控件并附带 `preload="none"`，支持外链对象存储直链。
+
+相对文件名先在当前文章的 `public/assets/posts/<文章源文件 ID>/` 查找。只读取公开目录中的资源；循环引用或过深嵌入会终止，并保留跳转入口。
 
 ### 图表
 
@@ -136,6 +180,26 @@ flowchart LR
 顶部季节菜单可选择春夏秋冬，或按设备本地月份使用「当季」（北半球气象季节）。手动选择仅在当前页面会话保持，刷新后恢复「当季」；换季不改变文章布局。降水每 15 分钟按时间段和站点种子确定，概率为 18%；冬季显示雪，其余季节显示雨。昼夜模式独立于季节。离屏、后台及「减少动态效果」模式会降低绘制开销。
 
 小镇建筑、侧栏列表、档案、搜索均可进入文章。从小镇进入文章时会运镜；浏览器返回恢复运镜前的视角。中心风车、侧栏头像及「关于」入口通往 `/about/`。移动端点击建筑先显示预览，确认后运镜进入；「减少动态效果」偏好会跳过运镜。关于页文案在 `src/config/about.ts`：模板中的 `introduction`、卡片标题和段落默认留空，请按需填写；`sections` 支持可选链接。共用的昵称、头像、相关网站链接仍在 `site.ts`。
+
+### 短日记多媒体配置（`src/data/town-diary.ts`）
+
+短日记条目除了 `images` 配图外，也支持可选的 `videos` 和 `audios` 字段（同样建议大文件走外链对象存储）：
+
+```ts
+{
+  id: 'diary-10',
+  date: '2026-12-25',
+  content: '今天记录一段现场片段。',
+  mood: '开心',
+  videos: [
+    { src: 'https://cdn.example.com/diary/clip.mp4', poster: '/assets/diary/clip.webp', title: '片段回放', duration: '00:42' },
+    { src: 'https://www.bilibili.com/video/BV1xx411c7mD', provider: 'bilibili', bvid: 'BV1xx411c7mD', title: 'B 站收录' },
+  ],
+  audios: [
+    { src: 'https://cdn.example.com/diary/voice.mp3', title: '随手录音', artist: 'Claran', duration: '01:15' },
+  ],
+}
+```
 
 ## 评论与 RSS
 
