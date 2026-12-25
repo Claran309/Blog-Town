@@ -47,19 +47,20 @@ const contactShadowModule=typeof window!=='undefined'&&window.innerWidth>=720
 
 export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initial:SceneState & Pick<TownSceneProps,'initialCamera'>,callbacks:()=>SceneCallbacks,onFirstFrame?:()=>void) {
   const buildStarted=performance.now();
-  const mobile=canvas.clientWidth<720;
+  const mobile=window.matchMedia('(max-width: 720px)').matches;
   const engine=new Engine(canvas,true,{stencil:true,preserveDrawingBuffer:false,powerPreference:'default'});
   // A 1.25 DPR ceiling keeps bevel highlights crisp while avoiding the 2.25x
   // render-target cost that a 1.5 DPR cap caused on Retina displays.
   const maxDpr = mobile ? 1 : 1.25;
   engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,maxDpr));
   let disposed=false;
+  let paused=false;
   let inView=true,visible=!document.hidden,lastFrame=0,renderBurst=8;
   let weatherWakeTimer:number|undefined;
   // Reduced-motion towns are visually static. Wake a short settling burst only
   // for changes, rather than continuously redrawing the identical GPU frame.
   function requestDraw() {
-    if(disposed)return;
+    if(disposed||paused)return;
     window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;
     renderBurst=8;
     if(inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
@@ -390,7 +391,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   }
   function focusTarget(target:TownTarget,onComplete:()=>void,onCancel?:()=>void,maxZoom=ARTICLE_FOCUS_ZOOM){
     const building=targetByKey.get(targetKey(target))?.building;if(!building)return false;
-    if(disposed||!inView||!visible||!firstFramePublished||state.reducedMotion)return false;
+    if(disposed||paused||!inView||!visible||!firstFramePublished||state.reducedMotion)return false;
     cancelFocus();
     flightTarget=target;
     focusFlight={from:getCameraPose(),to:new Vector3(building.x,building.focusY,building.z),started:performance.now(),maxZoom,onComplete,onCancel};
@@ -502,7 +503,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   considerNightVisitor();lighting();update(initial);
   scene.blockMaterialDirtyMechanism=false;
   canvas.dataset.sceneBuildMs=String(Math.round(performance.now()-buildStarted));
-  const resize=new ResizeObserver(()=>{fit(true);if(state.target)anchorTarget(state.target);});resize.observe(canvas.parentElement!);
+  const resize=new ResizeObserver(()=>{if(paused)return;fit(true);if(state.target)anchorTarget(state.target);});resize.observe(canvas.parentElement!);
   let lastDiagnostics=0,slowRenderFrames=0,firstFramePublished=false,lastRotorShadow=0;
   let edgeHighlightSignature='';
   const viewTransform=Matrix.Zero();
@@ -544,7 +545,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     canvas.dataset.cloudShadowStrength=(edgeState?.cloudStrength??0).toFixed(3);
   }
   function render(){
-    if(disposed||!inView||!visible)return;
+    if(disposed||paused||!inView||!visible)return;
     const now=performance.now();if(now-lastFrame<(focusFlight?1000/60:mobile?1000/24:1000/30))return;
     const frameSeconds=lastFrame?(now-lastFrame)/1000:0.016;
     const dt=Math.min(0.05,frameSeconds);lastFrame=now;elapsed+=dt;
@@ -640,12 +641,37 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       weatherWakeTimer=window.setTimeout(requestDraw,60000-Date.now()%60000+1);
     }
   }
-  const syncVisibility=()=>{if(inView&&visible){lastFrame=0;requestDraw();}else{engine.stopRenderLoop(render);window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;canvas.dataset.renderLoop='paused';}};
+  function setCameraPose(pose?:TownCameraPose){
+    if(disposed)return;
+    cancelFocus();
+    zoom=clampZoom(pose?.zoom??defaultZoom);
+    camera.target.set(pose?.x??0,pose?.y??0.2,pose?.z??0);
+    delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;
+    flightTarget=undefined;
+    if(canvas.clientWidth>0&&canvas.clientHeight>0)fit(true);
+    else clampCameraTarget();
+    update(state);
+    requestDraw();
+  }
+  function setPaused(nextPaused:boolean){
+    if(disposed||paused===nextPaused)return;
+    paused=nextPaused;
+    if(paused){
+      engine.stopRenderLoop();
+      window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;
+      canvas.dataset.renderLoop='paused';
+      return;
+    }
+    lastFrame=0;
+    if(canvas.clientWidth>0&&canvas.clientHeight>0)fit(true);
+    requestDraw();
+  }
+  const syncVisibility=()=>{if(!paused&&inView&&visible){lastFrame=0;requestDraw();}else{engine.stopRenderLoop();window.clearTimeout(weatherWakeTimer);weatherWakeTimer=undefined;canvas.dataset.renderLoop='paused';}};
   const observer=new IntersectionObserver(([entry])=>{inView=!!entry?.isIntersecting;syncVisibility();if(!inView&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}});observer.observe(canvas);
   const onVisibility=()=>{visible=!document.hidden;syncVisibility();if(!visible&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}};document.addEventListener('visibilitychange',onVisibility);
-  engine.runRenderLoop(render);
+  if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
-    update,getCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,
+    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,
     dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }

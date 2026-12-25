@@ -2,6 +2,34 @@ import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
 
+const MEDIA_URL_RE = /^(?:\/|https?:\/\/)/i;
+const BILIBILI_SRC_RE = /^(?:BV[0-9A-Za-z]{10,}|https?:\/\/(?:www\.)?bilibili\.com\/video\/BV[0-9A-Za-z]{10,}(?:[/?#].*)?)$/;
+
+const postMediaSchema = z.object({
+  type: z.enum(['video', 'audio', 'bilibili']),
+  src: z.string().min(1),
+  title: z.string().optional(),
+  artist: z.string().optional(),
+  poster: z.string().regex(MEDIA_URL_RE, 'media.poster must start with /, http://, or https://').optional(),
+  duration: z.string().optional(),
+}).superRefine((item, context) => {
+  if (item.type === 'bilibili') {
+    if (!BILIBILI_SRC_RE.test(item.src.trim())) {
+      context.addIssue({
+        code: 'custom',
+        path: ['src'],
+        message: 'bilibili media.src must be a valid BV id or https://www.bilibili.com/video/BV... URL',
+      });
+    }
+  } else if (!MEDIA_URL_RE.test(item.src.trim())) {
+    context.addIssue({
+      code: 'custom',
+      path: ['src'],
+      message: 'video/audio media.src must start with /, http://, or https://',
+    });
+  }
+});
+
 const posts = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/posts' }), // 文章统一放在 src/content/posts，可使用子目录。
   schema: z.object({
@@ -18,6 +46,7 @@ const posts = defineCollection({
     featured: z.boolean().default(false), // 可选：保留的推荐标记，便于后续扩展展示规则。
     cover: z.string().startsWith('/').optional(), // 可选：封面根路径，例如 /assets/posts/my-post/cover.webp。
     coverAlt: z.string().optional(), // 可选：封面替代文字；有封面时建议填写。
+    media: z.array(postMediaSchema).optional(), // 可选：文章关联的音视频或 B 站多媒体清单。
   }).superRefine((post, context) => {
     if ((post.series && post.seriesIndex === undefined) || (!post.series && post.seriesIndex !== undefined)) {
       context.addIssue({ code: 'custom', message: 'series and seriesIndex must be provided together' });

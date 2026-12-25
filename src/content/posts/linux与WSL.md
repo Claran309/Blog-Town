@@ -22,14 +22,14 @@ coverAlt: 初入Linux：linux基础与WSL2
 
 ## 发行版
 Linux 的发行版说简单点就是将 Linux 内核与应用软件做一个打包
-![linxu3.jpg](/images/albums/blogAlbum/linxu3.jpg)
+![linxu3.jpg](/images/albums/blogAlbum/linxu3.webp)
 目前市面上较知名的发行版有：Ubuntu、RedHat、CentOS、Debian、Fedora、SuSE、OpenSUSE、Arch Linux、SolusOS 等
-![linxu4.jpg](/images/albums/blogAlbum/linxu4.jpg)
+![linxu4.jpg](/images/albums/blogAlbum/linxu4.webp)
 
 ## 文件管理
 linux的文件资源结构如下图：
-![linxu2.jpg](/images/albums/blogAlbum/linxu2.jpg)
-![linux1.png](/images/albums/blogAlbum/linux1.png)
+![linxu2.jpg](/images/albums/blogAlbum/linxu2.webp)
+![linux1.png](/images/albums/blogAlbum/linux1.webp)
 ## 与windows的区别
 目前国内 Linux 更多的是应用于服务器上，而桌面操作系统更多使用的是 Windows。主要区别如下
 
@@ -113,7 +113,7 @@ WSL（Windows Subsystem for Linux） 是微软为 Windows 用户提供的一个�
 
 并为项目打上适配Linux的SDK
 
-![linux6.png](/images/albums/blogAlbum/linux6.png)
+![linux6.png](/images/albums/blogAlbum/linux6.webp)
 
 这样我们就能在Win端使用熟悉的Goland进行基于linux内核的日常开发了！
 

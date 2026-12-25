@@ -334,7 +334,7 @@ websocket-gateway 消费事件并推给在线用户
 
 说多了，这些我本来想放在随笔或者后记里的，不过我做得一般也是事实
 
-![](/images/albums/blogAlbum/sadmouseonthebed.jpg)
+![](/images/albums/blogAlbum/sadmouseonthebed.webp)
 
 半成品/预留：
 - msg-history-service 的 offline_messages 离线索引
@@ -356,7 +356,7 @@ websocket-gateway 消费事件并推给在线用户
 
 也不知道说什么了，拷打后再更新吧
 
-![](/images/albums/blogAlbum/mousebewound.jpg)
+![](/images/albums/blogAlbum/mousebewound.webp)
 
 # 参考文章
 **[DeepWiki-ClaranAIM](https://deepwiki.com/Claran309/ClaranAIM.)**

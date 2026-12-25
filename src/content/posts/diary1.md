@@ -58,7 +58,7 @@ coverAlt: 随笔.1：初入大学和技术社团的接触
 
 **目前要跟着红蓝/自己找资源努力学习技术，通过三大考核，成功进入红蓝组织**
 
-![](/images/img/Lanshan.png)
+![](/images/img/Lanshan.webp)
 
 
 

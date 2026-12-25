@@ -42,7 +42,7 @@ docker 的镜像有着自己的储存格式，每个镜像相当于一个 root �
 
 在 dockerhub (https://hub.docker.com/) 中储存了很多镜像
 
-![Docker2.png](/images/albums/blogAlbum/Docker2.png)
+![Docker2.png](/images/albums/blogAlbum/Docker2.webp)
 
 ### 容器（Container）
 

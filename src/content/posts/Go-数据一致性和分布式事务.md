@@ -95,7 +95,7 @@ BASE全称 Basically Available, Soft state, Eventually consistent(基本可用�
 
 ### 雪花算法
 雪花算法基于时间戳生成分布式ID：
-![](/images/albums/blogAlbum/dataC1.png)
+![](/images/albums/blogAlbum/dataC1.webp)
 - 第1位：符号位，固定为0（表示正数）
 - 接下来41位：时间戳（毫秒级），可用约69年
 - 接下来10位：工作机器ID，其中5位是数据中心ID，5位是机器ID，可部署1024个节点
@@ -390,14 +390,14 @@ func rwLockExample(session *concurrency.Session) {
 1. 第一阶段（PreCommit）：事物协调者会通知所有的事物参与者是否准备好，事物参与者接受通知后会开启各自事物并执行相关业务操作，但并不提交事务，而是在提交事务前全局阻塞自身进程
 2. 第二阶段（DoCommit）：若第一阶段正常结束，则事物协调者通知所有事物参与者进行事物提交。否则，第一阶段时事物参与者发生异常或超时，事物协调者会通知所有事物参与者执行回滚操作
 
-![](/images/albums/blogAlbum/2PC.png)
+![](/images/albums/blogAlbum/2PC.webp)
 
 2PC带来的问题是，在第一阶段会造成整个事物的全局阻塞，进而影响系统的整体性能。且若当发生异常情况，会浪费系统资源，比如在第一阶段某个参与者发生异常，会造成其他参与者的系统资源被浪费。或当协调者宕机时，所有的参与者资源会一直锁定。且若第二阶段协调者发送部分提交后崩溃，仍有数据不一致风险，且性能开销大，在准备阶段和提交阶段需要两次网络通信，增加了延迟
 > 2PC能保证数据的强一致性
 ### 3PC
 3PC在2PC的基础上，多出了一个“询问”阶段（CanCommit），在该阶段，事物协调者会询问各个事物参与者是否存在，各个参与者收到消息后立刻返回自己是否可用，不发送任何业务逻辑，也不锁定资源。之后再进入常规的2PC机制（PreCommit&DoCommit）
 
-![](/images/albums/blogAlbum/3PC.png)
+![](/images/albums/blogAlbum/3PC.webp)
 
 这样的机制能避免在某个参与者不可用的情况下造成的资源浪费，减少资源锁定时间，降低阻塞。但并未解决2PC机制的全部痛点
 ### TCC
@@ -408,9 +408,9 @@ TCC同样分为两步：
 2. 第二阶段（Confirm）：事物协调者通知所有事物参与者将预处理的数据实际执行（例如将enable设置为true，将“冻结库存”-1，将“库存”+1）
 3. 异常阶段（Cancel）：当第一阶段由事物参与者产生异常，事物协调者对所有事物参与者通知Cancel信息，将第一阶段的改动回滚
 
-![](/images/albums/blogAlbum/TCC1.png)
+![](/images/albums/blogAlbum/TCC1.webp)
 
-![](/images/albums/blogAlbum/TCC2.png)
+![](/images/albums/blogAlbum/TCC2.webp)
 
 TCC能防止线程阻塞，性能更好（只在短时间内持有资源锁），但只能保证最终一致性，更适合高并发场景，同时TCC也会为业务编写增加复杂度（需要手动实现Try等方法）
 ### 本地消息表
@@ -472,7 +472,7 @@ RocketMQ 的事务消息基于以下设计：
 
     2. 消费者同样需要实现幂等消费
 
-![](/images/albums/blogAlbum/RDC.png)
+![](/images/albums/blogAlbum/RDC.webp)
 
 这样，业务系统和消息队列便像两个人握手合作，共同保证了原子性
 
@@ -588,7 +588,7 @@ Add(qsBusi+"/TransIn", qsBusi+"/TransInCompensate", req)
 err := saga.Submit()
 ```
 整个事务最终成功完成，时序图如下：
-![](/images/albums/blogAlbum/dtm.png)
+![](/images/albums/blogAlbum/dtm.webp)
 
 这是一个在go-zero框架下的微服务项目集成dtm的示例：**[go-zero实战: 11 分布式事务 DTM](https://juejin.cn/post/7051205679217901599)**
 

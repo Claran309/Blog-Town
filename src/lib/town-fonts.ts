@@ -1,6 +1,6 @@
 let pending: Promise<void> | undefined;
 
-/** Keep the original typefaces, without competing with a town's cold start. */
+/** Load crisp editorial typefaces after first paint without competing with town cold start. */
 export function requestTownFonts() {
   pending ??= (async () => {
     if (document.documentElement.classList.contains('has-site-entry')) {
@@ -18,11 +18,11 @@ export function requestTownFonts() {
     const { default: css } = await import('../styles/fonts.css?inline');
     const style = document.createElement('style');
     style.dataset.townFonts = 'true';
-    // IBM's split font CSS defaults to blocking text while the font downloads.
-    style.textContent = css.replace(/@font-face\s*\{/g, '@font-face{font-display:swap;');
+    // IBM's split font CSS omits font-display; enforce swap without duplicating existing rules.
+    style.textContent = css.replace(/@font-face\s*\{(?![^}]*font-display)/g, '@font-face{font-display:swap;');
     document.head.append(style);
   })().catch(() => {
-    pending = undefined; // Native fallbacks remain usable; a later navigation can retry.
+    pending = undefined; // Native Windows/macOS fallbacks remain sharp; a later navigation can retry.
   });
   return pending;
 }

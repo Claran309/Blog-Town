@@ -1069,7 +1069,7 @@ type HalfOpenState struct {
 // 逻辑：允许少量请求试探，成功达到阈值转Closed
 ```
 
-![](/images/albums/blogAlbum/circuitbreaker.jpg)
+![](/images/albums/blogAlbum/circuitbreaker.webp)
 
 当然，一般情况下熔断器模型对状态和请求的记录是解耦的：
 ```go

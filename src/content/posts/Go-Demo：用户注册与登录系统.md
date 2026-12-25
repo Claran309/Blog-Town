@@ -25,7 +25,7 @@ coverAlt: Go-Demo：用户注册与登录系统
 
 #### 项目结构
 
-![](/images/albums/blogAlbum/Go-Web3.png)
+![](/images/albums/blogAlbum/Go-Web3.webp)
 
 ****
 
@@ -36,13 +36,13 @@ coverAlt: Go-Demo：用户注册与登录系统
 
 #### 项目结构
 
-![](/images/albums/blogAlbum/Go-Web5.png)
+![](/images/albums/blogAlbum/Go-Web5.webp)
 
 #### Postman
 
-![](/images/albums/blogAlbum/Go-Web6.png)
+![](/images/albums/blogAlbum/Go-Web6.webp)
 
-![](/images/albums/blogAlbum/Go-Web7.png)
+![](/images/albums/blogAlbum/Go-Web7.webp)
 
 ****
 ### V2.1 - 架构优化
@@ -55,7 +55,7 @@ coverAlt: Go-Demo：用户注册与登录系统
 
 #### 项目结构
 
-![](/images/albums/blogAlbum/Go-Demo1.png)
+![](/images/albums/blogAlbum/Go-Demo1.webp)
 
 ****
 ### V4 - 数据持久化
@@ -63,7 +63,7 @@ coverAlt: Go-Demo：用户注册与登录系统
 
 #### 项目结构
 
-![](/images/albums/blogAlbum/Go-Demo2.png)
+![](/images/albums/blogAlbum/Go-Demo2.webp)
 
 ### V4.1 - 安全增强
 - 敏感信息配置化，使用.env文件管理
@@ -80,7 +80,7 @@ coverAlt: Go-Demo：用户注册与登录系统
 
 #### 项目结构
 
-![](/images/albums/blogAlbum/Go-Demo3.png)
+![](/images/albums/blogAlbum/Go-Demo3.webp)
 
 ****
 ### V6 - 安全与功能完善

@@ -1,11 +1,30 @@
 export type DiaryMood = '平静' | '开心' | '疲惫' | '期待' | '感慨';
 
+export interface DiaryVideo {
+  src: string;
+  poster?: string;
+  title?: string;
+  duration?: string;
+  provider?: 'native' | 'bilibili';
+  bvid?: string;
+}
+
+export interface DiaryAudio {
+  src: string;
+  title: string;
+  artist?: string;
+  cover?: string;
+  duration?: string;
+}
+
 export interface DiaryEntry {
   id: string;
   /** ISO date, used for ordering and grouping by month. */
   date: string;
   content: string;
   images?: { src: string; alt: string; width: number; height: number }[];
+  videos?: DiaryVideo[];
+  audios?: DiaryAudio[];
   location?: string;
   mood?: DiaryMood;
 }

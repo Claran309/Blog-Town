@@ -12,6 +12,7 @@ export interface EmbedDocument {
 }
 export type EmbedResource =
   | { kind: 'file'; url: string; name: string; extension: string }
+  | { kind: 'video'; provider: 'bilibili'; bvid: string }
   | { kind: 'document'; document: EmbedDocument; target?: { kind: 'heading' | 'block'; id: string; label: string; fragment: string } }
   | { kind: 'missing'; message: string };
 export interface MarkdownResources {
@@ -51,8 +52,17 @@ export function createMarkdownResources(publicDirectory: string, documents: Embe
   });
   return {
     resolveEmbed(reference, documentKey) {
+      const trimmedReference = reference.trim();
+      const bilibiliMatch = /^bilibili:(.+)$/i.exec(trimmedReference);
+      if (bilibiliMatch) {
+        const bvid = bilibiliMatch[1].trim();
+        if (!/^BV[0-9A-Za-z]{10,}$/.test(bvid)) {
+          return missing(`无效的哔哩哔哩视频编号：${reference}`);
+        }
+        return { kind: 'video', provider: 'bilibili', bvid };
+      }
       let decoded: string;
-      try { decoded = decodeURI(reference.trim()).replaceAll('\\', '/'); }
+      try { decoded = decodeURI(trimmedReference).replaceAll('\\', '/'); }
       catch { return missing(`文件路径编码有误：${reference}`); }
       if (/^https?:\/\//i.test(decoded)) {
         try {
@@ -113,14 +123,20 @@ export function renderFileEmbed(resource: Extract<EmbedResource, { kind: 'file' 
     return inline ? image : wrap(`<figure>${image}</figure>`);
   }
   if (/^(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(resource.extension)) {
-    return wrap(`<audio class="article-embed-audio" controls preload="metadata" src="${url}" aria-label="${name}"><a href="${url}">收听 ${name}</a></audio>`);
+    return wrap(`<audio class="article-embed-audio" controls preload="none" src="${url}" aria-label="${name}"><a href="${url}">收听 ${name}</a></audio>`);
   }
   if (/^(mp4|webm|mov|m4v|ogv)$/.test(resource.extension)) {
-    return wrap(`<video class="article-embed-video" controls preload="metadata" playsinline src="${url}" aria-label="${name}"${attrs}><a href="${url}">观看 ${name}</a></video>`);
+    return wrap(`<video class="article-embed-video" controls preload="none" playsinline src="${url}" aria-label="${name}"${attrs}><a href="${url}">观看 ${name}</a></video>`);
   }
   const link = `<a class="article-embed-file" href="${url}" target="_blank" rel="noreferrer noopener">${name}<span class="external-link-icon" aria-hidden="true"></span></a>`;
   if (resource.extension === 'pdf' && !inline) {
     return wrap(`<object class="article-embed-pdf" data="${url}" type="application/pdf" aria-label="${name}">${link}</object><figcaption>${link}</figcaption>`);
   }
   return inline ? link : wrap(link);
+}
+
+export function renderVideoEmbed(resource: Extract<EmbedResource, { kind: 'video' }>, label: string) {
+  const bvid = escapeHtml(resource.bvid);
+  const title = escapeHtml(label || `哔哩哔哩视频 ${resource.bvid}`);
+  return `<div class="article-embed article-video-embed" data-video-provider="bilibili" data-bvid="${bvid}" data-video-title="${title}"><button type="button" class="article-video-trigger" aria-label="播放哔哩哔哩视频：${title}"><span class="article-video-badge">BILIBILI</span><strong class="article-video-title">${title}</strong><span class="article-video-cta">点击加载播放</span></button></div>`;
 }
