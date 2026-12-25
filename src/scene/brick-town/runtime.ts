@@ -14,7 +14,7 @@ import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.
 import '@babylonjs/core/Culling/ray.js';
 import type { PickingInfo } from '@babylonjs/core/Collisions/pickingInfo.js';
 import { BOARD, buildWorld, randomFor } from './world';
-import { buildFeature, buildFriendHut } from './features';
+import { buildCompanionHouse, buildFeature, buildFriendHut, buildHamletGazebo, type CompanionGlowEntry } from './features';
 import { buildDiaryBoard, buildDiaryMonthMarker } from './diary';
 import { buildHouse, FLOOR_HEIGHT, GROUND_Y } from './buildings';
 import { buildMinifig, poseMinifig } from './minifig';
@@ -36,7 +36,7 @@ import { ARTICLE_FOCUS_MS, ARTICLE_FOCUS_ZOOM, clampToPanBounds, getArticleFocus
 import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, townEdgeState, worldEdgeVisibility } from './edge-reveal';
 
 export type SceneState = Pick<TownSceneProps,'target'|'diaryMode'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'|'weatherMode'|'qualityMode'>;
-export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onTownExplored'> & {
+export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onSelectEmpty'|'onTownExplored'> & {
   onResolveNewPostAnchors?: (frame: PostNoticeFrame) => void;
 };
 const color=(hex:string)=>Color3.FromHexString(hex);
@@ -140,6 +140,28 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const features=(layout.features??[]).map(feature=>buildFeature(scene,feature,mobile));
   const rotorMeshes=new Set(features.flatMap(model=>model.rotor.getChildMeshes()));
   const huts=(layout.hamlet?.huts??[]).map(hut=>buildFriendHut(scene,hut,mobile));
+  const hamletGazebo=layout.hamlet?buildHamletGazebo(scene,layout.hamlet.center,mobile):undefined;
+  const gazeboMeshes=hamletGazebo?.meshes??[];
+  const companionHouses=(layout.companions?.houses??[]).map(house=>buildCompanionHouse(scene,house,mobile));
+  const seenCompanionGlowMats=new Map<PBRMaterial,string>();
+  const companionGlowEntries:Array<CompanionGlowEntry & { companionId:string; baseColor:Color3 }> = companionHouses.flatMap(model=>
+    model.glowMeshes.map(entry=>{
+      const mat=entry.mesh.material as PBRMaterial|null;
+      const key=`${model.house.id}:${entry.baseHex}:${entry.dayBase}:${entry.nightBase}`;
+      if(mat){
+        const owner=seenCompanionGlowMats.get(mat);
+        if(owner&&owner!==key){
+          const cloned=mat.clone(`${mat.name}:${model.house.id}`);
+          entry.mesh.material=cloned;
+          seenCompanionGlowMats.set(cloned,key);
+        }else if(!owner){
+          seenCompanionGlowMats.set(mat,key);
+        }
+      }
+      return {...entry,companionId:model.house.id,baseColor:color(entry.baseHex)};
+    }),
+  );
+  const companionPulses=new Map<string,number>();
   const diaryDistrictBoards=(layout.diary?[...layout.diary.boards,...layout.diary.archived]:[]).map(board=>buildDiaryBoard(scene,board,mobile));
   const diarySingleBoards=(layout.diary?[layout.diary.singleBoard]:[]).map(board=>buildDiaryBoard(scene,board,mobile));
   const diaryMonths=(layout.diary?.months??[]).map(marker=>buildDiaryMonthMarker(scene,marker,mobile));
@@ -151,6 +173,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const places=[
     ...features.map(model=>({...model.feature,anchorY:model.anchorY,meshes:model.meshes})),
     ...huts.map(model=>({...model.hut,id:`friend:${model.hut.id}`,anchorY:model.anchorY,meshes:model.meshes})),
+    ...companionHouses.map(model=>({...model.house,id:`companion:${model.house.id}`,anchorY:model.anchorY,meshes:model.meshes})),
   ];
   const placeMeshes=[...places.flatMap(place=>place.meshes),...diaryMeshes];
   if(edgeState)edgeState.field=new TownEdgeField([
@@ -159,10 +182,11 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     ...houses.map(h=>({...h.plot,width:h.plot.width+.8,depth:h.plot.depth+.8})),
     ...places.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
     ...diaryPlaces.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
+    ...(layout.hamlet?[{x:layout.hamlet.center.x,z:layout.hamlet.center.z,width:2.8,depth:2.8}]:[]),
   ]);
   const postNotices=createPostNoticeProjector(scene,camera,houses);
   const waterShader=attachTownWaterShader(scene,world.waterMeshes);
-  const atmosphere=createTownAtmosphere({scene,world,houses,seed:layout.seed,mobile});
+  const atmosphere=createTownAtmosphere({scene,world,houses,companions:layout.companions,seed:layout.seed,mobile});
   const roadMaterials=Array.from(new Set(world.roadMeshes.map(m=>m.material as PBRMaterial).filter(Boolean)));
   const seasons=createSeasonController({scene,world,mobile,seed:layout.seed,surfaces:[...world.snowSurfaces,...houses.flatMap(h=>h.snowSurfaces)]});
   const weather=createWeatherController(scene,layout.seed,mobile);
@@ -171,8 +195,8 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   // Terrain plates cannot cast a useful shadow onto themselves. Excluding that
   // multi-million-instance surface cuts most shadow-map geometry while houses,
   // trees and props retain their natural shadows.
-  for(const m of [...world.shadowCasters,...houseMeshes,...placeMeshes,...seasons.meshes.filter(m=>!m.metadata.thinInstances)])shadows.addShadowCaster(m);
-  for(const m of [...world.meshes,...houseMeshes,...placeMeshes])if(!rotorMeshes.has(m)){m.computeWorldMatrix(true);m.freezeWorldMatrix();}
+  for(const m of [...world.shadowCasters,...houseMeshes,...placeMeshes,...gazeboMeshes,...seasons.meshes.filter(m=>!m.metadata.thinInstances)])shadows.addShadowCaster(m);
+  for(const m of [...world.meshes,...houseMeshes,...placeMeshes,...gazeboMeshes])if(!rotorMeshes.has(m)){m.computeWorldMatrix(true);m.freezeWorldMatrix();}
   let glow:import('@babylonjs/core/Layers/glowLayer.js').GlowLayer|undefined;
   let highlights:import('@babylonjs/core/Layers/highlightLayer.js').HighlightLayer|undefined;
   let fxaa:import('@babylonjs/core/PostProcesses/fxaaPostProcess.js').FxaaPostProcess|undefined;
@@ -197,9 +221,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     };
     // Empty include lists glow every emissive object. Explicit exclusions prevent
     // filter outlines from turning whole houses into night lights.
-    for(const m of [...world.meshes,...seasons.meshes,...atmosphere.excludeFromGlow])glow.addExcludedMesh(m);
+    for(const m of [...world.meshes,...gazeboMeshes,...seasons.meshes,...atmosphere.excludeFromGlow])glow.addExcludedMesh(m);
     for(const m of houseMeshes)if(!m.metadata.glass)glow.addExcludedMesh(m);
-    for(const figure of figures)for(const mesh of figure.meshes)glow.addExcludedMesh(mesh);
+    for(const model of companionHouses)for(const m of model.meshes)if(!m.metadata?.companionGlowHex&&!m.metadata?.glass)glow.addExcludedMesh(m);
+    for(const figure of figures)for(const mesh of figure.meshes)if(mesh!==figure.lanternGlow)glow.addExcludedMesh(mesh);
     highlights=new highlightModule.HighlightLayer('article-floor-highlight',scene,{mainTextureRatio:mobile?0.32:0.5});
     highlights.blurHorizontalSize=mobile?0.35:0.55;highlights.blurVerticalSize=mobile?0.35:0.55;highlights.innerGlow=false;
     if(fxaaModule){fxaa=new fxaaModule.FxaaPostProcess('brick-fxaa',1,camera);fxaa.samples=qualityMode==='high'?2:1;}
@@ -286,7 +311,30 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(index===undefined||figures[index])return;
     const figure=buildMinifig(scene,'thief',index,mobile);
     figures[index]=figure;
-    if(glow)for(const mesh of figure.meshes)glow.addExcludedMesh(mesh);
+    if(glow)for(const mesh of figure.meshes)if(mesh!==figure.lanternGlow)glow.addExcludedMesh(mesh);
+  }
+  function updateCompanionGlows(night:number) {
+    let maxPulse=0;
+    for(const entry of companionGlowEntries){
+      const pulse=companionPulses.get(entry.companionId)??0;
+      if(pulse>maxPulse)maxPulse=pulse;
+      const mat=entry.mesh.material as PBRMaterial|null;
+      if(!mat)continue;
+      mat.emissiveColor.copyFrom(entry.baseColor);
+      mat.emissiveIntensity=entry.dayBase+(entry.nightBase-entry.dayBase)*night+pulse*1.45;
+    }
+    if(glow){
+      glow.isEnabled=night>.001||maxPulse>0.01;
+      glow.intensity=Math.max(light.glowIntensity,maxPulse*0.28);
+    }
+  }
+  function pulseCompanion(id:string) {
+    if(disposed)return;
+    const cid=id.startsWith('companion:')?id.slice('companion:'.length):id;
+    companionPulses.set(cid,1);
+    if(cid==='dafeiyu')atmosphere.burstPondBubbles();
+    updateCompanionGlows(light.night);
+    requestDraw();
   }
   function lighting() {
     lightClock=Date.now();
@@ -328,16 +376,22 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       mat.clearCoat.roughness=0.21-wetSheen*0.11;
       mat.roughness=0.29-wetSheen*0.08;
     }
-    for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass){
+    for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass&&!m.metadata.companionGlowHex){
       const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
       Color3.LerpToRef(dayGlass,nightGlass,night,mat.albedoColor);
     }
+    updateCompanionGlows(night);
     for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.65;}
     const waterFrozen=SEASON_PROFILES[state.season].waterVariant==='frozen'||state.reducedMotion;
     waterShader.frozen=waterFrozen?1:0;
     waterShader.night=night;
     weather.set(SEASON_PROFILES[state.season].precipitation,cloud>.55,state.reducedMotion,daylightStep(.55,1,cloud));
-    if(glow){glow.isEnabled=night>.001;glow.intensity=light.glowIntensity;}
+    if(glow){
+      let maxPulse=0;
+      for(const value of companionPulses.values())if(value>maxPulse)maxPulse=value;
+      glow.isEnabled=night>.001||maxPulse>0.01;
+      glow.intensity=Math.max(light.glowIntensity,maxPulse*0.28);
+    }
     const nextNight=night>=.5;
     if(nextNight!==townNight){townNight=nextNight;considerNightVisitor();}
   }
@@ -384,12 +438,16 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(anchorNow)anchorTarget(anchorNow);
     requestDraw();
   }
-  function anchorTarget(target:TownTarget){
+  function getTargetAnchor(target:TownTarget){
     const building=targetByKey.get(targetKey(target))?.building;if(!building)return;
     const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;
+    scene.updateTransformMatrix();
     const point=new Vector3(building.x,building.anchorY(target),building.z);
     const p=Vector3.Project(point,Matrix.Identity(),scene.getTransformMatrix(),camera.viewport.toGlobal(engine.getRenderWidth(),engine.getRenderHeight()));
-    const a={x:rect.left+p.x*rect.width/engine.getRenderWidth(),y:rect.top+p.y*rect.height/engine.getRenderHeight()};
+    return {x:rect.left+p.x*rect.width/engine.getRenderWidth(),y:rect.top+p.y*rect.height/engine.getRenderHeight()};
+  }
+  function anchorTarget(target:TownTarget){
+    const a=getTargetAnchor(target);if(!a)return;
     callbacks().onResolveTargetAnchor(target,a);return a;
   }
   const clearHover=()=>{lastHover=undefined;callbacks().onHoverTarget(undefined);};
@@ -440,7 +498,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     return true;
   }
   function focusPost(id:string,onComplete:()=>void){return focusTarget({kind:'post',id},onComplete);}
-  function focusPlace(id:string,onComplete:()=>void,onCancel?:()=>void){return focusTarget({kind:'place',id},onComplete,onCancel);}
+  function focusPlace(id:string,onComplete:()=>void,onCancel?:()=>void,maxZoom?:number){
+    const resolvedZoom=maxZoom??(id.startsWith('companion:')?2.05:ARTICLE_FOCUS_ZOOM);
+    return focusTarget({kind:'place',id},onComplete,onCancel,resolvedZoom);
+  }
   function focusDiary(id:string,onComplete:()=>void,onCancel?:()=>void){return focusTarget({kind:'diary',id},onComplete,onCancel,1.55);}
   function pick(event:PointerEvent){
     const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
@@ -533,7 +594,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       const hit=pick(e);
       if(hit&&'kind' in hit)callbacks().onSelectTarget(hit,e.pointerType);
       else if(hit&&'citizen' in hit){greetCitizen(citizens[hit.citizen],camera.position);clearHover();}
-      else clearHover();
+      else{clearHover();callbacks().onSelectEmpty?.();}
     }
     releasePointer(down.pointerId);
     down=undefined;canvas.style.cursor='grab';
@@ -601,7 +662,9 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       if(age>=ARTICLE_FOCUS_MS){
         completedFocus=focusFlight.onComplete;
         focusFlight=undefined;
-        if(flightTarget?.kind==='diary'){
+        const settledTarget=flightTarget;
+        if(settledTarget?.kind==='diary'||(settledTarget?.kind==='place'&&settledTarget.id.startsWith('companion:'))){
+          anchorTarget(settledTarget);
           delete canvas.dataset.focusPost;delete canvas.dataset.focusProgress;
           flightTarget=undefined;
           update(state);
@@ -677,7 +740,21 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     waterShader.frozen=waterFrozen?1:0;
     waterShader.night=light.night;
     waterShader.time=waterFrozen?0:elapsed;
-    atmosphere.tick(dt,elapsed,{season:state.season,night:light.night,reducedMotion:state.reducedMotion});
+    let guardPos:{x:number;z:number}|null=null;
+    if(townNight){
+      const guardIndex=citizens.findIndex(p=>p.role==='guard'&&p.opacity>0.05&&p.state!=='inside'&&p.state!=='gone');
+      if(guardIndex>=0&&figures[guardIndex]?.lantern?.isEnabled())guardPos=citizens[guardIndex].position;
+    }
+    let pulseAnimating=false;
+    if(companionPulses.size>0){
+      for(const [cid,val] of companionPulses){
+        const nextVal=state.reducedMotion?0:Math.max(0,val-dt/1.4);
+        if(nextVal>0.001){companionPulses.set(cid,nextVal);pulseAnimating=true;}
+        else companionPulses.delete(cid);
+      }
+      updateCompanionGlows(light.night);
+    }
+    atmosphere.tick(dt,elapsed,{season:state.season,night:light.night,reducedMotion:state.reducedMotion,guardPos});
     let glassAnimating=false;
     for(const part of targets){
       part.glass=stepGlass(part.glass,part.glassTarget,dt,state.reducedMotion);
@@ -703,7 +780,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(ao&&renderCost>55){slowRenderFrames++;if(slowRenderFrames>=4){ao.dispose();ao=undefined;canvas.dataset.adaptiveAo='off';}}else slowRenderFrames=Math.max(0,slowRenderFrames-1);
     if(frames===1||focusFlight||cameraGlide||completedFocus||viewChanged||edgeMoved||now-lastDiagnostics>500)publishDiagnostics(now);
     completedFocus?.();
-    if(state.reducedMotion&&!cameraGlide&&!glassAnimating&&--renderBurst<=0&&now>=lightUntil&&firstFramePublished&&effectsReady&&scene.isReady()&&engine.areAllEffectsReady()){
+    if(state.reducedMotion&&!cameraGlide&&!glassAnimating&&!pulseAnimating&&--renderBurst<=0&&now>=lightUntil&&firstFramePublished&&effectsReady&&scene.isReady()&&engine.areAllEffectsReady()){
       engine.stopRenderLoop(render);canvas.dataset.renderLoop='idle';publishDiagnostics(now);
       // A static town sleeps between minute boundaries; weather slots align too.
       weatherWakeTimer=window.setTimeout(requestDraw,60000-Date.now()%60000+1);
@@ -758,6 +835,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       applyZoom(nextZoom);
       camera.target.set(clamped.x,0.2,clamped.z);
       clampCameraTarget();
+      scene.updateTransformMatrix();
       requestDraw();
       return;
     }
@@ -784,7 +862,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const onVisibility=()=>{visible=!document.hidden;syncVisibility();if(!visible&&focusFlight){const complete=focusFlight.onCancel?undefined:focusFlight.onComplete;cancelFocus();complete?.();}};document.addEventListener('visibilitychange',onVisibility);
   if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
-    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,zoomBy,resetCamera,panToPoint,setQuality,
+    update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,focusDiary,cancelFocus,setPaused,zoomBy,resetCamera,panToPoint,setQuality,pulseCompanion,getTargetAnchor,
     dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }
