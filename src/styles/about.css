@@ -269,45 +269,6 @@
   line-height: 1.75;
 }
 
-.friend-visit-fallback {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 95;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  max-width: calc(100vw - 40px);
-  padding: 14px 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: var(--surface-glass);
-  color: var(--ink);
-  box-shadow: var(--float-shadow);
-  backdrop-filter: blur(16px);
-  font-size: 13.5px;
-}
-.friend-visit-fallback a {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--blue);
-  font-weight: 600;
-  text-underline-offset: 4px;
-}
-.friend-visit-fallback button {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--paper-2);
-  color: var(--ink);
-  cursor: pointer;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .about-card:hover {
     border-color: color-mix(in srgb, var(--blue) 40%, var(--border));

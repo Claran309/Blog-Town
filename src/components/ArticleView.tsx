@@ -45,8 +45,10 @@ const copyTextToClipboard = async (text: string) => {
   textarea.style.opacity = '0';
   document.body.append(textarea);
   textarea.select();
-  const legacyDoc = document as Document & { execCommand?: (commandId: string) => boolean };
-  legacyDoc.execCommand?.('copy');
+  const execCopy: unknown = Reflect.get(document, 'execCommand');
+  if (typeof execCopy === 'function') {
+    Reflect.apply(execCopy, document, ['copy']);
+  }
   textarea.remove();
 };
 
@@ -98,18 +100,60 @@ export default function ArticleView({
   const [activeHeadingId, setActiveHeadingId] = useState<string | undefined>(headings[0]?.id);
   const [readingProgress, setReadingProgress] = useState(0);
   const [wideReading, setWideReading] = useState(false);
+  const [readingSize, setReadingSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [copiedHeadingId, setCopiedHeadingId] = useState<string | null>(null);
 
   const collapsedEmbeds = useRef(new Set<string>());
   const previousPostId = useRef<string | undefined>(undefined);
   const articleCardRef = useRef<HTMLElement>(null);
+  const headingCopyTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     try {
       if (window.localStorage.getItem('town:wide-reading') === 'true') setWideReading(true);
+      const savedSize = window.localStorage.getItem('town:reading-size');
+      if (savedSize === 'sm' || savedSize === 'md' || savedSize === 'lg') setReadingSize(savedSize);
     } catch {
       /* ignore */
     }
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (headingCopyTimerRef.current !== undefined) {
+        window.clearTimeout(headingCopyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const stepReadingSize = (delta: -1 | 1) => {
+    const order: Array<'sm' | 'md' | 'lg'> = ['sm', 'md', 'lg'];
+    setReadingSize((current) => {
+      const next = order[Math.min(order.length - 1, Math.max(0, order.indexOf(current) + delta))];
+      try {
+        window.localStorage.setItem('town:reading-size', next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const copyHeadingLink = (headingId: string) => {
+    const url = `${window.location.origin}${window.location.pathname}#${encodeURIComponent(headingId)}`;
+    void copyTextToClipboard(url)
+      .then(() => {
+        setCopiedHeadingId(headingId);
+        if (headingCopyTimerRef.current !== undefined) {
+          window.clearTimeout(headingCopyTimerRef.current);
+        }
+        headingCopyTimerRef.current = window.setTimeout(() => {
+          setCopiedHeadingId((current) => (current === headingId ? null : current));
+          headingCopyTimerRef.current = undefined;
+        }, 1600);
+      })
+      .catch(() => {});
+  };
 
   const toggleWideReading = () => {
     setWideReading((current) => {
@@ -126,6 +170,13 @@ export default function ArticleView({
   useIsomorphicLayoutEffect(() => {
     const changedPost = previousPostId.current !== post.id;
     previousPostId.current = post.id;
+    if (changedPost) {
+      setCopiedHeadingId(null);
+      if (headingCopyTimerRef.current !== undefined) {
+        window.clearTimeout(headingCopyTimerRef.current);
+        headingCopyTimerRef.current = undefined;
+      }
+    }
     if (navigation.restore || changedPost) {
       setCollapsed(Object.fromEntries((navigation.restore?.collapsed ?? []).map((id) => [id, true])));
       collapsedEmbeds.current = new Set(navigation.restore?.embeds ?? []);
@@ -265,9 +316,6 @@ export default function ArticleView({
     const blocks = card.querySelectorAll<HTMLPreElement>('.article-body pre.shiki');
 
     blocks.forEach((pre) => {
-      if (pre.dataset.copyBound === 'true' && pre.parentElement?.classList.contains('code-block-wrap')) return;
-      pre.dataset.copyBound = 'true';
-
       let wrap = pre.parentElement?.classList.contains('code-block-wrap') ? pre.parentElement : null;
       if (!wrap && pre.parentNode) {
         wrap = document.createElement('div');
@@ -275,48 +323,75 @@ export default function ArticleView({
         pre.parentNode.insertBefore(wrap, pre);
         wrap.append(pre);
       }
-      if (!wrap || wrap.querySelector('.code-copy-btn')) return;
+      if (!wrap) return;
 
-      const bar = document.createElement('div');
-      bar.className = 'code-block-bar';
+      if (pre.dataset.copyBound !== 'true' && !wrap.querySelector('.code-copy-btn')) {
+        pre.dataset.copyBound = 'true';
+        const bar = document.createElement('div');
+        bar.className = 'code-block-bar';
 
-      const lang = pre.dataset.language?.trim();
-      const langLabel = document.createElement('span');
-      langLabel.className = 'code-block-lang';
-      langLabel.textContent = lang || 'CODE';
+        const lang = pre.dataset.language?.trim();
+        const langLabel = document.createElement('span');
+        langLabel.className = 'code-block-lang';
+        langLabel.textContent = lang || 'CODE';
 
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'code-copy-btn';
-      button.textContent = '复制';
-      button.setAttribute('aria-label', '复制代码');
-      button.addEventListener('click', () => {
-        const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? '';
-        void copyTextToClipboard(code).then(() => {
-          button.textContent = '已复制';
-          button.classList.add('is-copied');
-          const timer = window.setTimeout(() => {
-            timers.delete(timer);
-            button.textContent = '复制';
-            button.classList.remove('is-copied');
-          }, 1800);
-          timers.add(timer);
-        }).catch(() => {
-          button.textContent = '复制失败';
-          const timer = window.setTimeout(() => {
-            timers.delete(timer);
-            button.textContent = '复制';
-          }, 1800);
-          timers.add(timer);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'code-copy-btn';
+        button.textContent = '复制';
+        button.setAttribute('aria-label', '复制代码');
+        button.addEventListener('click', () => {
+          const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? '';
+          void copyTextToClipboard(code).then(() => {
+            button.textContent = '已复制';
+            button.classList.add('is-copied');
+            const timer = window.setTimeout(() => {
+              timers.delete(timer);
+              button.textContent = '复制';
+              button.classList.remove('is-copied');
+            }, 1800);
+            timers.add(timer);
+          }).catch(() => {
+            button.textContent = '复制失败';
+            const timer = window.setTimeout(() => {
+              timers.delete(timer);
+              button.textContent = '复制';
+            }, 1800);
+            timers.add(timer);
+          });
         });
-      });
 
-      bar.append(langLabel, button);
-      wrap.insertBefore(bar, pre);
+        bar.append(langLabel, button);
+        wrap.insertBefore(bar, pre);
+      }
+
+      if (pre.dataset.foldBound !== 'true') {
+        pre.dataset.foldBound = 'true';
+        const rawCode = pre.querySelector('code')?.textContent ?? pre.textContent ?? '';
+        const lineCount = rawCode.replace(/\n$/, '').split('\n').length;
+        if (lineCount > 35 && !wrap.querySelector('.code-fold-toggle')) {
+          wrap.classList.add('is-collapsible', 'is-folded');
+          const foldBtn = document.createElement('button');
+          foldBtn.type = 'button';
+          foldBtn.className = 'code-fold-toggle';
+          foldBtn.textContent = `展开全部 ${lineCount} 行`;
+          foldBtn.setAttribute('aria-expanded', 'false');
+          foldBtn.addEventListener('click', () => {
+            const folded = wrap.classList.toggle('is-folded');
+            foldBtn.textContent = folded ? `展开全部 ${lineCount} 行` : '收起代码';
+            foldBtn.setAttribute('aria-expanded', String(!folded));
+          });
+          wrap.append(foldBtn);
+        }
+      }
     });
 
     return () => {
       timers.forEach((timer) => window.clearTimeout(timer));
+      card.querySelectorAll<HTMLButtonElement>('.code-copy-btn.is-copied').forEach((btn) => {
+        btn.textContent = '复制';
+        btn.classList.remove('is-copied');
+      });
     };
   }, [collapsed, post.id, sections]);
 
@@ -445,25 +520,49 @@ export default function ArticleView({
   return (
     <section className="article-page">
       <div className={`article-layout ${wideReading ? 'is-wide-reading' : ''}`}>
-        <article className="article-card" ref={articleCardRef}>
+        <article className="article-card" ref={articleCardRef} data-reading-size={readingSize}>
           <header className="article-header">
             <div className="article-header-top">
               <span className="section-eyebrow">FIELD NOTE · {formatFullDate(post.date)}</span>
-              <button
-                type="button"
-                className={`wide-mode-toggle ${wideReading ? 'is-active' : ''}`}
-                aria-pressed={wideReading}
-                onClick={toggleWideReading}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="icon">
-                  {wideReading ? (
-                    <path d="M9 5v14M15 5v14M4 12h4M20 12h-4" />
-                  ) : (
-                    <path d="M4 6v12M20 6v12M8 12h8M13.5 9.5 16 12l-2.5 2.5M10.5 9.5 8 12l2.5 2.5" />
-                  )}
-                </svg>
-                <span>{wideReading ? '标准宽度' : '宽屏阅读'}</span>
-              </button>
+              <div className="article-header-controls">
+                <div className="reading-size-controls" role="group" aria-label="调整正文字号">
+                  <button
+                    type="button"
+                    className="reading-size-btn"
+                    aria-label="减小字号"
+                    title="减小字号"
+                    disabled={readingSize === 'sm'}
+                    onClick={() => stepReadingSize(-1)}
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    className="reading-size-btn"
+                    aria-label="增大字号"
+                    title="增大字号"
+                    disabled={readingSize === 'lg'}
+                    onClick={() => stepReadingSize(1)}
+                  >
+                    A+
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className={`wide-mode-toggle ${wideReading ? 'is-active' : ''}`}
+                  aria-pressed={wideReading}
+                  onClick={toggleWideReading}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="icon">
+                    {wideReading ? (
+                      <path d="M9 5v14M15 5v14M4 12h4M20 12h-4" />
+                    ) : (
+                      <path d="M4 6v12M20 6v12M8 12h8M13.5 9.5 16 12l-2.5 2.5M10.5 9.5 8 12l2.5 2.5" />
+                    )}
+                  </svg>
+                  <span>{wideReading ? '标准宽度' : '宽屏阅读'}</span>
+                </button>
+              </div>
             </div>
             <h1>{post.title}</h1>
             {post.description && <p className="article-dek">{post.description}</p>}
@@ -540,9 +639,15 @@ export default function ArticleView({
                           ? { dangerouslySetInnerHTML: { __html: section.heading.html } }
                           : { children: section.heading.text })}
                       />
-                      <span className="heading-level-marker" aria-hidden="true">
-                        {'#'.repeat(section.heading.level)}
-                      </span>
+                      <button
+                        type="button"
+                        className={`heading-level-marker ${copiedHeadingId === section.heading.id ? 'is-copied' : ''}`}
+                        aria-label={`复制「${section.heading.text}」链接`}
+                        title="复制章节链接"
+                        onClick={() => copyHeadingLink(section.heading!.id)}
+                      >
+                        {copiedHeadingId === section.heading.id ? '已复制 ✓' : '#'.repeat(section.heading.level)}
+                      </button>
                       <button
                         type="button"
                         className="heading-toggle"

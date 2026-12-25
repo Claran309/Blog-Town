@@ -1,8 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SceneAnchor, TownPostSummary, TownSceneHandle } from './TownScene';
-import type { SearchEntry, TownCameraPose, TownSceneProps, TownTarget } from '../scene/brick-town/types';
+import type {
+  SearchEntry,
+  TownCameraPose,
+  TownQualityMode,
+  TownSceneProps,
+  TownTarget,
+  TownWeatherMode,
+} from '../scene/brick-town/types';
 import type { ArticleSection } from '../lib/markdown';
 import TownLoading from './TownLoading';
+import TownHud from './TownHud';
 import SidebarImage from './SidebarImage';
 import { requestTownFonts } from '../lib/town-fonts';
 import { loadTownLayout, primeTownLayout } from '../lib/town-layout-client';
@@ -11,16 +19,19 @@ import { useTownNavigation, type MainSurface } from './useTownNavigation';
 import { useNewPostIds } from './useNewPostIds';
 import { useTownExploration } from './useTownExploration';
 import { useColorMode } from './useColorMode';
-import AboutView from './AboutView';
-import ArchiveView from './ArchiveView';
-import ArticleView, { ArticleLoading } from './ArticleView';
-import DiaryView, { DiaryReadingCard, DiaryTag } from './DiaryView';
-import ImageLightbox, { type LightboxImage } from './ImageLightbox';
+import { DiaryReadingCard, DiaryTag } from './DiaryOverlays';
+import type { LightboxImage } from './ImageLightbox';
 import { usePageViews } from './useViewCounts';
 import { friendLinks, siteConfig, type FriendLink } from '../config/site';
 import type { TownLayout } from '../data/town-layout';
 import { getSeasonForDate, SEASON_ORDER, SEASON_PROFILES, type Season } from '../data/town-seasons';
 import { diaryEntries, sortedDiaryEntries } from '../data/town-diary';
+
+const AboutView = lazy(() => import('./AboutView'));
+const ArchiveView = lazy(() => import('./ArchiveView'));
+const ArticleView = lazy(() => import('./ArticleView'));
+const DiaryView = lazy(() => import('./DiaryView'));
+const ImageLightbox = lazy(() => import('./ImageLightbox'));
 
 type SidebarPanel = 'profile' | 'list' | 'categories' | 'category-posts' | 'tags' | 'tag-posts' | 'friends';
 
@@ -44,10 +55,22 @@ const TownScene = lazy(async () => {
 
 type TownStageProps = TownSceneProps & {
   sceneRef: React.RefObject<TownSceneHandle | null>;
+  sortedPosts: TownPostSummary[];
+  activeCategory?: string;
+  hoveredPostId?: string;
   hoveredPost?: TownPostSummary;
   hoverAnchor?: SceneAnchor;
   touchPost?: TownPostSummary;
   touchPlaceId?: string;
+  weatherMode: TownWeatherMode;
+  qualityMode: TownQualityMode;
+  onCategoryPreview: (category?: string) => void;
+  onSelectCategory: (category?: string) => void;
+  onHoverPost: (id?: string) => void;
+  onPrefetch: (id: string) => void;
+  onOpenArticle: (id: string) => void;
+  onCycleWeather: () => void;
+  onToggleQuality: () => void;
   onCloseTouchPreview: () => void;
   onSceneReady: () => void;
   onSceneError: () => void;
@@ -55,10 +78,22 @@ type TownStageProps = TownSceneProps & {
 
 function TownStage({
   sceneRef,
+  sortedPosts,
+  activeCategory,
+  hoveredPostId,
   hoveredPost,
   hoverAnchor,
   touchPost,
   touchPlaceId,
+  weatherMode,
+  qualityMode,
+  onCategoryPreview,
+  onSelectCategory,
+  onHoverPost,
+  onPrefetch,
+  onOpenArticle,
+  onCycleWeather,
+  onToggleQuality,
   onCloseTouchPreview,
   onSceneReady,
   onSceneError,
@@ -76,6 +111,8 @@ function TownStage({
       <Suspense fallback={null}>
         <TownScene
           {...sceneProps}
+          weatherMode={weatherMode}
+          qualityMode={qualityMode}
           sceneRef={sceneRef}
           onLoadingStart={() => setSettled(false)}
           onFirstFrame={settle}
@@ -86,6 +123,38 @@ function TownStage({
         />
       </Suspense>
       <TownLoading ready={settled} reducedMotion={sceneProps.reducedMotion} />
+      {sceneProps.active !== false && (
+        <TownHud
+          posts={sortedPosts}
+          activeCategory={activeCategory}
+          onCategoryPreview={onCategoryPreview}
+          onSelectCategory={onSelectCategory}
+          hoveredPostId={hoveredPostId}
+          onHoverPost={onHoverPost}
+          onPrefetch={onPrefetch}
+          onOpenArticle={onOpenArticle}
+          hasHamlet={Boolean(sceneProps.layout?.hamlet)}
+          hasDiary={Boolean(sceneProps.layout?.diary)}
+          onGlideCenter={() => sceneRef.current?.panToPoint(0, 0, 1.9)}
+          onGlideHamlet={() => {
+            const hamlet = sceneProps.layout?.hamlet;
+            if (hamlet) sceneRef.current?.panToPoint(hamlet.center.x, hamlet.center.z, 1.65);
+          }}
+          onGlideDiary={() => {
+            const diary = sceneProps.layout?.diary;
+            if (diary) sceneRef.current?.panToPoint(diary.x, diary.z, 1.55);
+          }}
+          onZoomIn={() => sceneRef.current?.zoomBy(0.32)}
+          onZoomOut={() => sceneRef.current?.zoomBy(-0.32)}
+          onResetCamera={() => sceneRef.current?.resetCamera()}
+          weatherMode={weatherMode}
+          onCycleWeather={onCycleWeather}
+          qualityMode={qualityMode}
+          onToggleQuality={onToggleQuality}
+          touchPreviewOpen={Boolean(touchPost || touchPlaceId)}
+          ready={settled}
+        />
+      )}
       {sceneProps.active !== false && <TownTooltip post={hoveredPost} anchor={hoverAnchor} />}
       {sceneProps.active !== false && (touchPost || touchPlaceId) && (
         <div className="town-touch-preview" role="region" aria-label="建筑简介预览">
@@ -140,6 +209,7 @@ const icon = (name: string) => {
     back: 'M19 12H6M11 6l-6 6 6 6',
     close: 'M6 6l12 12M18 6 6 18',
     menu: 'M4 7h16M4 12h16M4 17h16',
+    panelLeft: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13ZM9.5 4v16',
     toc: 'M5 6.5h.01M5 12h.01M5 17.5h.01M10 6.5h10M10 12h10M10 17.5h10',
     external: 'M14 5h5v5M19 5l-8 8M17 13v5H5V6h5',
     chevron: 'm9 6 6 6-6 6',
@@ -316,6 +386,9 @@ export default function TownBlogApp({
   const [searchRetry, setSearchRetry] = useState(0);
   const searchIndexRequested = useRef(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [weatherMode, setWeatherMode] = useState<TownWeatherMode>('auto');
+  const [qualityMode, setQualityMode] = useState<TownQualityMode>('standard');
   const [isMobile, setIsMobile] = useState(false);
   const [touchTarget, setTouchTarget] = useState<TownTarget>();
   const touchPostId = touchTarget?.kind === 'post' ? touchTarget.id : undefined;
@@ -329,10 +402,56 @@ export default function TownBlogApp({
     try {
       const saved = window.localStorage.getItem('town:diary-layout');
       if (saved === 'district' || saved === 'single') setDiaryMode(saved);
+      if (window.localStorage.getItem('town:sidebar-collapsed') === 'true') setSidebarCollapsed(true);
+      const savedWeather = window.localStorage.getItem('town:weather-mode');
+      if (savedWeather === 'auto' || savedWeather === 'clear' || savedWeather === 'precip') {
+        setWeatherMode(savedWeather);
+      }
+      const savedQuality = window.localStorage.getItem('town:quality-mode');
+      if (savedQuality === 'standard' || savedQuality === 'high') {
+        setQualityMode(savedQuality);
+      }
     } catch {
       /* Private mode: keep the configured default. */
     }
   }, []);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('town:sidebar-collapsed', String(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const cycleWeatherMode = () => {
+    setWeatherMode((current) => {
+      const next: TownWeatherMode = current === 'auto' ? 'clear' : current === 'clear' ? 'precip' : 'auto';
+      try {
+        window.localStorage.setItem('town:weather-mode', next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const toggleQualityMode = () => {
+    setQualityMode((current) => {
+      const next: TownQualityMode = current === 'standard' ? 'high' : 'standard';
+      try {
+        window.localStorage.setItem('town:quality-mode', next);
+      } catch {
+        /* ignore */
+      }
+      townSceneRef.current?.setQuality(next);
+      return next;
+    });
+  };
 
   const chooseDiaryMode = (mode: 'district' | 'single') => {
     setDiaryMode(mode);
@@ -755,6 +874,19 @@ export default function TownBlogApp({
     setHoveredTarget(undefined);
     setHoverAnchor(undefined);
   };
+  const selectTownCategory = (category?: string) => {
+    setPreviewCategory(undefined);
+    setPreviewTag(undefined);
+    setTouchTarget(undefined);
+    setActiveCategory(category);
+    setActiveTag(undefined);
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    if (sidebarPanel === 'category-posts') {
+      setSidebarCategory(category);
+      if (!category) setSidebarPanel('categories');
+    }
+  };
   const chooseTag = (tag?: string) => {
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
@@ -899,9 +1031,12 @@ export default function TownBlogApp({
   };
 
   const shouldRenderTown = surface === 'town' || (!isMobile && hasEnteredTown && Boolean(resolvedLayout));
+  const desktopSidebarCollapsed = !isMobile && sidebarCollapsed;
 
   return (
-    <div className={`app-shell ${colorMode === 'night' ? 'mode-night' : ''} ${sidebarModal ? 'has-mobile-sidebar' : ''}`}>
+    <div
+      className={`app-shell ${colorMode === 'night' ? 'mode-night' : ''} ${sidebarModal ? 'has-mobile-sidebar' : ''} ${desktopSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}
+    >
       {sidebarModal && (
         <button
           className="mobile-sidebar-backdrop"
@@ -917,7 +1052,7 @@ export default function TownBlogApp({
         ref={sidebarRef}
         role={sidebarModal ? 'dialog' : undefined}
         aria-modal={sidebarModal ? true : undefined}
-        inert={isMobile && !mobileSidebarOpen}
+        inert={(isMobile && !mobileSidebarOpen) || desktopSidebarCollapsed}
         className={`sidebar ${mobileSidebarOpen ? 'is-mobile-open' : ''}`}
         aria-label={`${siteConfig.title} 侧边栏`}
       >
@@ -1136,72 +1271,86 @@ export default function TownBlogApp({
 
       <main className="main-surface" inert={sidebarModal}>
         <header className={`topnav ${searchOpen ? 'is-search-open' : ''}`}>
-          <button
-            ref={menuButtonRef}
-            className="mobile-sidebar-toggle"
-            type="button"
-            aria-label={mobileSidebarOpen ? '关闭侧边栏' : '打开侧边栏'}
-            aria-expanded={mobileSidebarOpen}
-            aria-controls="site-sidebar"
-            onClick={openMobileSidebar}
-          >
-            {icon(mobileSidebarOpen ? 'close' : 'menu')}
-          </button>
+          <div className="topnav-left">
+            <button
+              ref={menuButtonRef}
+              className="mobile-sidebar-toggle"
+              type="button"
+              aria-label={mobileSidebarOpen ? '关闭侧边栏' : '打开侧边栏'}
+              aria-expanded={mobileSidebarOpen}
+              aria-controls="site-sidebar"
+              onClick={openMobileSidebar}
+            >
+              {icon(mobileSidebarOpen ? 'close' : 'menu')}
+            </button>
 
-          <a
-            className="top-wordmark"
-            href="/"
-            aria-label={`${siteConfig.title} 首页`}
-            onClick={(event) => handleInternalClick(event, () => navigate('town'))}
-          >
-            <span>Claran</span> <strong>Blog</strong>
-          </a>
+            <button
+              className={`desktop-sidebar-toggle ${sidebarCollapsed ? 'is-collapsed' : ''}`}
+              type="button"
+              aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="site-sidebar"
+              title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+              onClick={toggleSidebarCollapsed}
+            >
+              {icon('panelLeft')}
+            </button>
 
-          <nav className="desktop-top-links" aria-label="主导航">
             <a
-              className={`topnav-link ${surface === 'town' ? 'is-active' : ''}`}
+              className="top-wordmark"
               href="/"
+              aria-label={`${siteConfig.title} 首页`}
               onClick={(event) => handleInternalClick(event, () => navigate('town'))}
             >
-              <span>小镇</span>
+              <span>Claran</span> <strong>Blog</strong>
             </a>
-            <a
-              className={`topnav-link ${surface === 'about' ? 'is-active' : ''}`}
-              href="/about/"
-              onClick={(event) => handleInternalClick(event, () => selectPlace('about'))}
-            >
-              <span>关于</span>
-            </a>
-            <a
-              className={`topnav-link ${surface === 'diary' ? 'is-active' : ''}`}
-              href="/diary/"
-              onClick={(event) => handleInternalClick(event, () => navigate('diary'))}
-            >
-              <span>短日记</span>
-            </a>
-            <a
-              className={`topnav-link ${surface === 'archive' ? 'is-active' : ''}`}
-              href="/posts/"
-              onClick={(event) =>
-                handleInternalClick(event, () => {
-                  setQuery('');
-                  setActiveCategory(undefined);
-                  setActiveTag(undefined);
-                  navigate('archive');
-                })
-              }
-            >
-              <span>档案</span>
-            </a>
-            <a
-              className="topnav-link topnav-classic"
-              href={siteConfig.classicUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              旧版博客{icon('external')}
-            </a>
-          </nav>
+
+            <nav className="desktop-top-links" aria-label="主导航">
+              <a
+                className={`topnav-link ${surface === 'town' ? 'is-active' : ''}`}
+                href="/"
+                onClick={(event) => handleInternalClick(event, () => navigate('town'))}
+              >
+                <span>小镇</span>
+              </a>
+              <a
+                className={`topnav-link ${surface === 'about' ? 'is-active' : ''}`}
+                href="/about/"
+                onClick={(event) => handleInternalClick(event, () => selectPlace('about'))}
+              >
+                <span>关于</span>
+              </a>
+              <a
+                className={`topnav-link ${surface === 'diary' ? 'is-active' : ''}`}
+                href="/diary/"
+                onClick={(event) => handleInternalClick(event, () => navigate('diary'))}
+              >
+                <span>短日记</span>
+              </a>
+              <a
+                className={`topnav-link ${surface === 'archive' ? 'is-active' : ''}`}
+                href="/posts/"
+                onClick={(event) =>
+                  handleInternalClick(event, () => {
+                    setQuery('');
+                    setActiveCategory(undefined);
+                    setActiveTag(undefined);
+                    navigate('archive');
+                  })
+                }
+              >
+                <span>档案</span>
+              </a>
+              <a
+                className="topnav-link topnav-classic"
+                href={siteConfig.classicUrl}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                旧版博客{icon('external')}
+              </a>
+            </nav>
+          </div>
 
           <div className="topnav-center" id="topnav-search">
             <div className="top-search">
@@ -1325,12 +1474,24 @@ export default function TownBlogApp({
                   onSelectTarget={selectSceneTarget}
                   sceneRef={townSceneRef}
                   posts={posts}
+                  sortedPosts={sortedPosts}
+                  activeCategory={activeCategory}
+                  hoveredPostId={hoveredPostId}
+                  onCategoryPreview={onCategoryPreview}
+                  onSelectCategory={selectTownCategory}
+                  onHoverPost={onSidebarPostHover}
+                  onPrefetch={prefetchArticle}
+                  onOpenArticle={openArticle}
                   layout={resolvedLayout}
                   newPostIds={newPostIds}
                   guidePostId={guidePostId}
                   onTownExplored={markExplored}
                   season={season}
                   colorMode={colorMode}
+                  weatherMode={weatherMode}
+                  qualityMode={qualityMode}
+                  onCycleWeather={cycleWeatherMode}
+                  onToggleQuality={toggleQualityMode}
                   reducedMotion={reducedMotion}
                   hoveredPost={hoveredPost}
                   hoverAnchor={hoverAnchor}
@@ -1372,6 +1533,7 @@ export default function TownBlogApp({
                   onClose={() => {
                     setOpenDiaryId(undefined);
                     setOpenDiaryTarget(undefined);
+                    townSceneRef.current?.cancelFocus();
                   }}
                   onOpenDiaryPage={(id) => navigate('diary', undefined, id)}
                   onOpenImage={setLightboxImage}
@@ -1402,60 +1564,68 @@ export default function TownBlogApp({
           )}
 
           {surface === 'about' && (
-            <AboutView
-              posts={posts}
-              totals={viewSnapshot?.totals}
-              colorMode={colorMode}
-              scrollRoot={mainSurfaceRef}
-            />
+            <Suspense fallback={<div className="surface-loading" role="status">正在载入页面…</div>}>
+              <AboutView
+                posts={posts}
+                totals={viewSnapshot?.totals}
+                colorMode={colorMode}
+                scrollRoot={mainSurfaceRef}
+              />
+            </Suspense>
           )}
 
           {surface === 'archive' && (
-            <ArchiveView
-              posts={filteredPosts}
-              totalCount={posts.length}
-              query={query}
-              activeCategory={activeCategory}
-              activeTag={activeTag}
-              onOpen={openArticle}
-              onPrefetch={prefetchArticle}
-              onChooseCategory={chooseCategory}
-              onChooseTag={chooseTag}
-              onClearFilters={clearFilters}
-            />
+            <Suspense fallback={<div className="surface-loading" role="status">正在载入页面…</div>}>
+              <ArchiveView
+                posts={filteredPosts}
+                totalCount={posts.length}
+                query={query}
+                activeCategory={activeCategory}
+                activeTag={activeTag}
+                onOpen={openArticle}
+                onPrefetch={prefetchArticle}
+                onChooseCategory={chooseCategory}
+                onChooseTag={chooseTag}
+                onClearFilters={clearFilters}
+              />
+            </Suspense>
           )}
 
           {surface === 'diary' && (
-            <DiaryView
-              hash={navigation.hash}
-              diaryMode={diaryMode}
-              onChooseMode={chooseDiaryMode}
-              onOpenImage={setLightboxImage}
-            />
+            <Suspense fallback={<div className="surface-loading" role="status">正在载入页面…</div>}>
+              <DiaryView
+                hash={navigation.hash}
+                diaryMode={diaryMode}
+                onChooseMode={chooseDiaryMode}
+                onOpenImage={setLightboxImage}
+              />
+            </Suspense>
           )}
 
           {surface === 'article' && selectedPost && selectedSections && (
-            <ArticleView
-              readerCount={viewSnapshot?.readers}
-              colorMode={colorMode}
-              navigation={navigation}
-              post={selectedPost}
-              sections={selectedSections}
-              layout={resolvedLayout}
-              layoutError={layoutError}
-              onRetryLayout={retryLayout}
-              scrollRoot={mainSurfaceRef}
-              onOpen={openArticle}
-              onPrefetch={prefetchArticle}
-              onOpenImage={setLightboxImage}
-              seriesPosts={
-                selectedPost.series
-                  ? sortedPosts
-                      .filter((post) => post.series === selectedPost.series)
-                      .sort((a, b) => (a.seriesIndex ?? 0) - (b.seriesIndex ?? 0))
-                  : []
-              }
-            />
+            <Suspense fallback={<div className="surface-loading" role="status">正在载入页面…</div>}>
+              <ArticleView
+                readerCount={viewSnapshot?.readers}
+                colorMode={colorMode}
+                navigation={navigation}
+                post={selectedPost}
+                sections={selectedSections}
+                layout={resolvedLayout}
+                layoutError={layoutError}
+                onRetryLayout={retryLayout}
+                scrollRoot={mainSurfaceRef}
+                onOpen={openArticle}
+                onPrefetch={prefetchArticle}
+                onOpenImage={setLightboxImage}
+                seriesPosts={
+                  selectedPost.series
+                    ? sortedPosts
+                        .filter((post) => post.series === selectedPost.series)
+                        .sort((a, b) => (a.seriesIndex ?? 0) - (b.seriesIndex ?? 0))
+                    : []
+                }
+              />
+            </Suspense>
           )}
 
           {surface === 'article' && selectedPost && !selectedSections && (
@@ -1509,7 +1679,11 @@ export default function TownBlogApp({
         />
       )}
 
-      <ImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
+      {lightboxImage && (
+        <Suspense fallback={null}>
+          <ImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -1988,6 +2162,28 @@ function RecentPosts({
         />
       )}
     </section>
+  );
+}
+
+function ArticleLoading({
+  post,
+  error,
+  onRetry,
+}: {
+  post: TownPostSummary;
+  error: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="empty-view" role="status" aria-live="polite">
+      <h2>{error ? '文章暂时无法载入' : `正在打开「${post.title}」`}</h2>
+      <p>{error ? '正文请求失败，请检查网络后重试。' : '正在载入正文…'}</p>
+      {error && (
+        <button type="button" onClick={onRetry}>
+          重新载入 {icon('arrow')}
+        </button>
+      )}
+    </div>
   );
 }
 
