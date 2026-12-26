@@ -14,7 +14,7 @@ import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.
 import '@babylonjs/core/Culling/ray.js';
 import type { PickingInfo } from '@babylonjs/core/Collisions/pickingInfo.js';
 import { BOARD, buildWorld, randomFor } from './world';
-import { buildFeature, buildFriendHut } from './features';
+import { buildFeature, buildFriendHut, buildHamletGazebo } from './features';
 import { buildHouse, FLOOR_HEIGHT, GROUND_Y } from './buildings';
 import { buildMinifig, poseMinifig } from './minifig';
 import { addNightVisitor, createLife, greetCitizen, tickLife } from './life';
@@ -23,6 +23,8 @@ import { blendTownDaylight, daylightStep, getTownDaylight } from '../../data/tow
 import { SEASON_PROFILES } from '../../data/town-seasons';
 import { createSeasonController } from './seasons';
 import { createWeatherController } from './weather';
+import { attachTownWaterShader } from './water-shader';
+import { createTownAtmosphere } from './atmosphere';
 import { createPostNoticeProjector } from './post-notices';
 import type { PostNoticeFrame } from '../../data/town-post-notices';
 import type { TownLayout } from '../../data/town-layout';
@@ -74,7 +76,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   scene.clearColor=Color4.FromHexString('#ffffffff');
   scene.imageProcessingConfiguration.toneMappingEnabled=true;
   scene.imageProcessingConfiguration.toneMappingType=ImageProcessingConfiguration.TONEMAPPING_ACES;
-  scene.imageProcessingConfiguration.contrast=1.06;
+  scene.imageProcessingConfiguration.contrast=1.09;
   const saved=initial.initialCamera;
   const camera=new ArcRotateCamera('diorama-camera',Math.PI*0.68,0.96,36,new Vector3(saved?.x??0,saved?.y??0.2,saved?.z??0),scene);
   camera.mode=Camera.ORTHOGRAPHIC_CAMERA;
@@ -117,6 +119,10 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   hemi.specular=Color3.Black();
   const sun=new DirectionalLight('local-time-sun',new Vector3(0,-1,0),scene);
   sun.shadowMinZ=0.1;sun.shadowMaxZ=180;
+  // Shadowless cool-blue rim/fill directional light adds crisp architectural volume to shadow sides.
+  const rim=new DirectionalLight('painterly-rim-fill',new Vector3(0,-1,0),scene);
+  rim.shadowEnabled=false;
+  rim.specular=Color3.Black();
   const shadows=new ShadowGenerator(mobile?512:2048,sun);
   shadows.usePercentageCloserFiltering=!mobile;shadows.filteringQuality=mobile?ShadowGenerator.QUALITY_LOW:ShadowGenerator.QUALITY_MEDIUM;
   shadows.bias=0.00012;shadows.normalBias=0.018;
@@ -133,6 +139,8 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const features=(layout.features??[]).map(feature=>buildFeature(scene,feature,mobile));
   const rotorMeshes=new Set(features.flatMap(model=>model.rotor.getChildMeshes()));
   const huts=(layout.hamlet?.huts??[]).map(hut=>buildFriendHut(scene,hut,mobile));
+  const hamletGazebo=layout.hamlet?buildHamletGazebo(scene,layout.hamlet.center,mobile):undefined;
+  const gazeboMeshes=hamletGazebo?.meshes??[];
   const places=[
     ...features.map(model=>({...model.feature,anchorY:model.anchorY,meshes:model.meshes})),
     ...huts.map(model=>({...model.hut,id:`friend:${model.hut.id}`,anchorY:model.anchorY,meshes:model.meshes})),
@@ -143,8 +151,12 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     ...layout.entities.map(p=>({...p,width:p.width+.8,depth:p.depth+.8})),
     ...houses.map(h=>({...h.plot,width:h.plot.width+.8,depth:h.plot.depth+.8})),
     ...places.map(place=>({...place,width:place.width+.8,depth:place.depth+.8})),
+    ...(layout.hamlet?[{x:layout.hamlet.center.x,z:layout.hamlet.center.z,width:2.8,depth:2.8}]:[]),
   ]);
   const postNotices=createPostNoticeProjector(scene,camera,houses);
+  const waterShader=attachTownWaterShader(scene,world.waterMeshes);
+  const atmosphere=createTownAtmosphere({scene,world,houses,seed:layout.seed,mobile});
+  const roadMaterials=Array.from(new Set(world.roadMeshes.map(m=>m.material as PBRMaterial).filter(Boolean)));
   const seasons=createSeasonController({scene,world,mobile,seed:layout.seed,surfaces:[...world.snowSurfaces,...houses.flatMap(h=>h.snowSurfaces)]});
   const weather=createWeatherController(scene,layout.seed,mobile);
   seasons.set(initial.season,initial.reducedMotion);
@@ -152,8 +164,8 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   // Terrain plates cannot cast a useful shadow onto themselves. Excluding that
   // multi-million-instance surface cuts most shadow-map geometry while houses,
   // trees and props retain their natural shadows.
-  for(const m of [...world.shadowCasters,...houseMeshes,...placeMeshes,...seasons.meshes.filter(m=>!m.metadata.thinInstances)])shadows.addShadowCaster(m);
-  for(const m of [...world.meshes,...houseMeshes,...placeMeshes])if(!rotorMeshes.has(m)){m.computeWorldMatrix(true);m.freezeWorldMatrix();}
+  for(const m of [...world.shadowCasters,...houseMeshes,...placeMeshes,...gazeboMeshes,...seasons.meshes.filter(m=>!m.metadata.thinInstances)])shadows.addShadowCaster(m);
+  for(const m of [...world.meshes,...houseMeshes,...placeMeshes,...gazeboMeshes])if(!rotorMeshes.has(m)){m.computeWorldMatrix(true);m.freezeWorldMatrix();}
   let glow:import('@babylonjs/core/Layers/glowLayer.js').GlowLayer|undefined;
   let highlights:import('@babylonjs/core/Layers/highlightLayer.js').HighlightLayer|undefined;
   let fxaa:import('@babylonjs/core/PostProcesses/fxaaPostProcess.js').FxaaPostProcess|undefined;
@@ -172,14 +184,15 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       const target=mesh.metadata?.townTarget as TownTarget|undefined;
       const building=target&&targetByKey.get(targetKey(target))?.building;
       const reveal=worldEdgeVisibility(scene,building?.x??point.x,0,building?.z??point.z);
-      const strength=(mat.emissiveIntensity??1)*reveal*(1-(mesh.metadata?.townGlass??0));
+      const vis=mesh.visibility??1;
+      const strength=(mat.emissiveIntensity??1)*reveal*(1-(mesh.metadata?.townGlass??0))*vis;
       result.set((mat.emissiveColor?.r??0)*strength,(mat.emissiveColor?.g??0)*strength,(mat.emissiveColor?.b??0)*strength,mat.alpha);
     };
     // Empty include lists glow every emissive object. Explicit exclusions prevent
     // filter outlines from turning whole houses into night lights.
-    for(const m of [...world.meshes,...seasons.meshes])glow.addExcludedMesh(m);
+    for(const m of [...world.meshes,...gazeboMeshes,...seasons.meshes,...atmosphere.excludeFromGlow])glow.addExcludedMesh(m);
     for(const m of houseMeshes)if(!m.metadata.glass)glow.addExcludedMesh(m);
-    for(const figure of figures)for(const mesh of figure.meshes)glow.addExcludedMesh(mesh);
+    for(const figure of figures)for(const mesh of figure.meshes)if(mesh!==figure.lanternGlow)glow.addExcludedMesh(mesh);
     highlights=new highlightModule.HighlightLayer('article-floor-highlight',scene,{mainTextureRatio:mobile?0.32:0.5});
     highlights.blurHorizontalSize=mobile?0.35:0.55;highlights.blurVerticalSize=mobile?0.35:0.55;highlights.innerGlow=false;
     if(fxaaModule){fxaa=new fxaaModule.FxaaPostProcess('brick-fxaa',1,camera);fxaa.samples=1;}
@@ -230,8 +243,8 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   let light=lightTarget,lightClock=Date.now(),lightUntil=0,lastLightAt=0;
   const shadowDirection=Vector3.Zero();
   let townNight=light.night>=.5;
-  const lampColor=color('#ffba5b'),windowColor=color('#ffb751');
-  const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d'),overcast=color('#bac4ce');
+  const lampColor=color('#ffc266'),windowColor=color('#ffc266');
+  const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d');
   const citizens=createLife(layout,randomFor(`${layout.seed}:residents`));
   const figures=citizens.map((person,index)=>buildMinifig(scene,person.role,index,mobile));
   let nightVisitorSlot=-1;
@@ -242,7 +255,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(index===undefined||figures[index])return;
     const figure=buildMinifig(scene,'thief',index,mobile);
     figures[index]=figure;
-    if(glow)for(const mesh of figure.meshes)glow.addExcludedMesh(mesh);
+    if(glow)for(const mesh of figure.meshes)if(mesh!==figure.lanternGlow)glow.addExcludedMesh(mesh);
   }
   function lighting() {
     lightClock=Date.now();
@@ -258,31 +271,42 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   function applyLighting(now:number) {
     const amount=now>=lightUntil?1:1-Math.exp(-(now-lastLightAt)/320);
     light=blendTownDaylight(light,lightTarget,amount);lastLightAt=now;
-    const {night,cloud}=light,day=1-night;
+    const {night,cloud}=light;
     sun.direction.copyFromFloats(...light.direction).normalize();
     sun.position.copyFrom(sun.direction).scaleInPlace(-70);
-    // Direct sunlight vanishes before rain appears, including during transitions.
-    sun.intensity=light.sun*(1-daylightStep(0,.55,cloud));
+    sun.intensity=light.sun;
     sun.diffuse.copyFromFloats(...light.sunColor);sun.specular.copyFrom(sun.diffuse);
-    hemi.diffuse.copyFromFloats(...light.skyColor);Color3.LerpToRef(hemi.diffuse,overcast,cloud*.8,hemi.diffuse);
+    hemi.diffuse.copyFromFloats(...light.skyColor);
     hemi.groundColor.copyFromFloats(...light.groundColor);
-    hemi.intensity=light.sky+cloud*day*.13;
-    scene.imageProcessingConfiguration.exposure=light.exposure-cloud*day*.08;
-    shadows.setDarkness(1-daylightStep(0,.18,sun.intensity)*.95);
+    hemi.intensity=light.sky;
+    rim.direction.copyFromFloats(...light.rimDirection).normalize();
+    rim.diffuse.copyFromFloats(...light.rimColor);
+    rim.intensity=light.rimIntensity;
+    scene.imageProcessingConfiguration.exposure=light.exposure;
+    shadows.setDarkness(light.shadowDarkness);
     if(edgeState){
       edgeState.sunRay=[sun.direction.x,sun.direction.y,sun.direction.z];
-      edgeState.cloudStrength=mobile?0:.4*daylightStep(0,.5,sun.intensity);
+      edgeState.cloudStrength=mobile?0:.36*(1-night)*(1-cloud*.75)*daylightStep(.2,1.5,sun.intensity);
     }
     if(sun.intensity>.001&&!sun.direction.equalsWithEpsilon(shadowDirection,.000001)){
       shadows.getShadowMap()?.resetRefreshCounter();shadowDirection.copyFrom(sun.direction);
     }
+    const wetSheen=SEASON_PROFILES[state.season].waterVariant==='frozen'?0:cloud;
+    for(const mat of roadMaterials){
+      mat.clearCoat.intensity=0.25+wetSheen*0.55;
+      mat.clearCoat.roughness=0.21-wetSheen*0.11;
+      mat.roughness=0.29-wetSheen*0.08;
+    }
     for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass){
-      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.5;
+      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
       Color3.LerpToRef(dayGlass,nightGlass,night,mat.albedoColor);
     }
-    for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.5;}
-    weather.set(SEASON_PROFILES[state.season].precipitation,cloud>.6,state.reducedMotion,daylightStep(.6,1,cloud));
-    if(glow)glow.isEnabled=night>.001;
+    for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.65;}
+    const waterFrozen=SEASON_PROFILES[state.season].waterVariant==='frozen'||state.reducedMotion;
+    waterShader.frozen=waterFrozen?1:0;
+    waterShader.night=night;
+    weather.set(SEASON_PROFILES[state.season].precipitation,cloud>.55,state.reducedMotion,daylightStep(.55,1,cloud));
+    if(glow){glow.isEnabled=night>.001;glow.intensity=light.glowIntensity;}
     const nextNight=night>=.5;
     if(nextNight!==townNight){townNight=nextNight;considerNightVisitor();}
   }
@@ -572,6 +596,16 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       for(const m of f.meshes)m.visibility=opacity;
     });
     weather.tick(dt);seasons.tick(dt,state.reducedMotion);
+    const waterFrozen=SEASON_PROFILES[state.season].waterVariant==='frozen'||state.reducedMotion;
+    waterShader.frozen=waterFrozen?1:0;
+    waterShader.night=light.night;
+    waterShader.time=waterFrozen?0:elapsed;
+    let guardPos:{x:number;z:number}|null=null;
+    if(townNight){
+      const guardIndex=citizens.findIndex(p=>p.role==='guard'&&p.opacity>0.05&&p.state!=='inside'&&p.state!=='gone');
+      if(guardIndex>=0&&figures[guardIndex]?.lantern?.isEnabled())guardPos=citizens[guardIndex].position;
+    }
+    atmosphere.tick(dt,elapsed,{season:state.season,night:light.night,reducedMotion:state.reducedMotion,guardPos});
     let glassAnimating=false;
     for(const part of targets){
       part.glass=stepGlass(part.glass,part.glassTarget,dt,state.reducedMotion);
@@ -634,6 +668,6 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
     update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,cancelFocus,setPaused,
-    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
+    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }
