@@ -89,7 +89,10 @@ function TownStage({ sceneRef, hoveredPost, hoverAnchor, touchPost, touchPlaceId
       <div className="tooltip-meta"><span>{touchPost.category}</span><span>{touchPost.readingTime} min</span></div>
       <strong>{touchPost.title}</strong><p>{touchPost.description}</p>
       <a className="touch-preview-read" href={`/posts/${encodeURIComponent(touchPost.id)}/`} onClick={(event) => handleInternalClick(event, () => { sceneProps.onTownExplored?.(); sceneProps.onSelectTarget({ kind: 'post', id: touchPost.id }); })}>阅读文章 {icon('arrow')}</a>
-      </> : <PlaceSummary id={touchPlaceId!} layout={sceneProps.layout} />}
+      </> : <>
+      <PlaceSummary id={touchPlaceId!} layout={sceneProps.layout} />
+      {touchPlaceId === 'chronicle' && <button type="button" className="touch-preview-read touch-preview-chronicle-btn" onClick={() => sceneProps.onSelectTarget({ kind: 'place', id: 'chronicle' })}>查看镇志 {icon('arrow')}</button>}
+      </>}
     </div>}
   </div>;
 }
@@ -184,6 +187,16 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const [blockedFriend, setBlockedFriend] = useState<FriendLink>();
   const [autoChatterEnabled, setAutoChatterEnabled] = useState(false);
   const [chronicleOpen, setChronicleOpen] = useState(false);
+  const chronicleRestoreView = useRef<(() => void) | undefined>(undefined);
+  const chronicleVisitTokenRef = useRef(0);
+  const closeChronicle = useCallback((restoreCamera = true) => {
+    chronicleVisitTokenRef.current += 1;
+    setChronicleOpen(false);
+    townSceneRef.current?.cancelFocus();
+    const restore = chronicleRestoreView.current;
+    chronicleRestoreView.current = undefined;
+    if (restoreCamera) restore?.();
+  }, []);
   const [activeTourIndex, setActiveTourIndex] = useState<number>(-1);
 
   const loadArticle = useCallback((id: string): Promise<ArticleSection[]> => {
@@ -439,7 +452,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
         pendingArticle.current = undefined;
         townSceneRef.current?.cancelFocus();
         pendingPlace.current = undefined;
-        setChronicleOpen(false);
+        closeChronicle(true);
         setActiveTourIndex(-1);
         setSearchOpen(false);
         inputRef.current?.blur();
@@ -464,9 +477,9 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     setPreviewTag(undefined);
     setHoveredTarget(undefined);
     setHoverAnchor(undefined);
-    setChronicleOpen(false);
+    closeChronicle(false);
     if (navigation.surface !== 'town') pendingPlace.current = undefined;
-  }, [navigation]);
+  }, [closeChronicle, navigation]);
 
   const cancelPlace = () => { pendingPlace.current = undefined; setBlockedFriend(undefined); };
   const finishPlace = () => {
@@ -489,14 +502,45 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     const entry = pendingPlace.current;
     if (entry && !townSceneRef.current?.focusPlace(entry.id, finishPlace, cancelPlace)) finishPlace();
   };
+  const openChronicle = () => {
+    chronicleVisitTokenRef.current += 1;
+    const visitToken = chronicleVisitTokenRef.current;
+    cancelPlace();
+    pendingArticle.current = undefined;
+    setMobileSidebarOpen(false);
+    setHoveredTarget(undefined);
+    setHoverAnchor(undefined);
+    setTouchTarget(undefined);
+    const fromTown = surface === 'town' && window.location.pathname === '/';
+    if (fromTown && !chronicleRestoreView.current) {
+      const camera = getTownCamera();
+      if (camera) chronicleRestoreView.current = townSceneRef.current?.captureReturnView(camera);
+    }
+    const reveal = () => {
+      if (visitToken !== chronicleVisitTokenRef.current) return;
+      setChronicleOpen(true);
+    };
+    if (!fromTown || reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      reveal();
+      return;
+    }
+    mainSurfaceRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+    const started = townSceneRef.current?.focusPlace(
+      'chronicle',
+      reveal,
+      () => {
+        if (visitToken !== chronicleVisitTokenRef.current) return;
+        setChronicleOpen(false);
+        chronicleRestoreView.current = undefined;
+      },
+      1.95,
+    );
+    if (!started) reveal();
+  };
   const selectPlace = (id: string) => {
     if (id === 'about' && surface === 'about') { setMobileSidebarOpen(false); return; }
     if (id === 'chronicle') {
-      setChronicleOpen(true);
-      setMobileSidebarOpen(false);
-      setHoveredTarget(undefined);
-      setHoverAnchor(undefined);
-      setTouchTarget(undefined);
+      openChronicle();
       return;
     }
     if (id !== 'about' && !friendLinks.some(friend => `friend:${friend.id}` === id)) return;
@@ -535,7 +579,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     if (fromTown && camera) preFocusCameraRef.current = camera;
     const entry = { id, camera };
     cancelPlace();
-    setChronicleOpen(false);
+    closeChronicle(false);
     void loadArticle(id).catch(() => {});
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
@@ -768,7 +812,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
       </main>
       {blockedFriend && <div className="friend-visit-fallback" role="status"><span>浏览器拦截了新标签页。</span><a href={blockedFriend.url} target="_blank" rel="noreferrer noopener" onClick={() => setBlockedFriend(undefined)}>访问{blockedFriend.nickname}{icon('external')}</a><button type="button" aria-label="关闭跳转提示" onClick={() => setBlockedFriend(undefined)}>{icon('close')}</button></div>}
       {surface === 'town' && <PlaceTooltip id={hoveredPlaceId} anchor={placeAnchor} layout={resolvedLayout} />}
-      {chronicleOpen && <TownChronicleCard posts={posts} readPostIds={readPostIds} totals={viewSnapshot?.totals} onOpenPost={openArticle} onClose={() => setChronicleOpen(false)} />}
+      {surface === 'town' && chronicleOpen && <TownChronicleCard posts={posts} readPostIds={readPostIds} totals={viewSnapshot?.totals} onPrefetch={prefetchArticle} onOpenPost={(postId) => { closeChronicle(false); markExplored(); openArticle(postId); }} onClose={() => closeChronicle(true)} />}
     </div>
   );
 }
