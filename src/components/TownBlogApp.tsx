@@ -15,10 +15,15 @@ import { useNewPostIds } from './useNewPostIds';
 import { useTownExploration } from './useTownExploration';
 import { useColorMode } from './useColorMode';
 import AboutView from './AboutView';
+import TownChronicleCard from './TownChronicleCard';
 import { usePageViews } from './useViewCounts';
 import { friendLinks, siteConfig, type FriendLink } from '../config/site';
 import type { TownLayout } from '../data/town-layout';
 import { createTownMapModel } from '../data/town-map';
+import {
+  buildAutoTourRoutes,
+  getRelatedPostIds,
+} from '../data/town-relations';
 import { getSeasonForDate, SEASON_ORDER, SEASON_PROFILES, type Season } from '../data/town-seasons';
 
 type SidebarPanel = 'profile' | 'list' | 'categories' | 'category-posts' | 'tags' | 'tag-posts' | 'friends';
@@ -109,6 +114,8 @@ const icon = (name: string) => {
     toc: 'M5 6.5h.01M5 12h.01M5 17.5h.01M10 6.5h10M10 12h10M10 17.5h10',
     external: 'M14 5h5v5M19 5l-8 8M17 13v5H5V6h5',
     chevron: 'm9 6 6 6-6 6',
+    bubble: 'M5 17.5V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9.5L5 19.5v-2Z',
+    route: 'M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM19 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM7 16c4 0 2-10 10-10',
   };
   return <svg aria-hidden="true" viewBox="0 0 24 24" className="icon"><path d={paths[name] ?? paths.home} /></svg>;
 };
@@ -175,6 +182,9 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const pendingPlace = useRef<{ id: string; camera?: TownCameraPose; restoreView?: () => void } | undefined>(undefined);
   const getTownCamera = useCallback(() => pendingArticle.current?.camera ?? pendingPlace.current?.camera ?? townSceneRef.current?.getCameraPose(), []);
   const [blockedFriend, setBlockedFriend] = useState<FriendLink>();
+  const [autoChatterEnabled, setAutoChatterEnabled] = useState(false);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [activeTourIndex, setActiveTourIndex] = useState<number>(-1);
 
   const loadArticle = useCallback((id: string): Promise<ArticleSection[]> => {
     if (contentCache.current[id]) return Promise.resolve(contentCache.current[id]);
@@ -341,7 +351,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   useEffect(() => {
     updatePageMeta(surface, selectedPost);
   }, [selectedPost, surface]);
-  const newPostIds = useNewPostIds(posts, surface === 'article' ? selectedPost?.id : undefined);
+  const { newPostIds, readPostIds } = useNewPostIds(posts, surface === 'article' && selectedSections ? selectedPost?.id : undefined);
   const { showGuide, markExplored } = useTownExploration();
   const guidePostId = showGuide ? sortedPosts[0]?.id : undefined;
   const hoveredPost = hoveredPostId ? postMap.get(hoveredPostId) : undefined;
@@ -349,14 +359,20 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   const sidebarModal = isMobile && mobileSidebarOpen;
   const highlightCategory = previewCategory ?? activeCategory;
   const highlightTag = previewTag ?? activeTag;
+  const tourRoutes = useMemo(() => buildAutoTourRoutes(posts), [posts]);
+  const activeTour = activeTourIndex >= 0 && activeTourIndex < tourRoutes.length ? tourRoutes[activeTourIndex] : undefined;
+  const activeSceneTarget = touchTarget ?? hoveredTarget;
+  const arcSource = !activeTour && activeSceneTarget?.kind === 'post' ? activeSceneTarget : undefined;
+  const relatedPostIds = useMemo(() => arcSource ? getRelatedPostIds(arcSource.id, posts) : undefined, [arcSource, posts]);
   const matchingPostIds = useMemo(() => {
+    if (activeTour) return activeTour.postIds;
     if (!query.trim() && !highlightCategory && !highlightTag) return undefined;
     return sortedPosts.filter(post =>
       (!query.trim() || (searchScores.get(post.id) ?? 0) > 0) &&
       (!highlightCategory || post.category === highlightCategory) &&
       (!highlightTag || post.tags.includes(highlightTag)),
     ).map(post => post.id);
-  }, [query, highlightCategory, highlightTag, sortedPosts, searchScores]);
+  }, [activeTour, query, highlightCategory, highlightTag, sortedPosts, searchScores]);
   const sidebarPosts = sidebarPanel === 'category-posts' ? sortedPosts.filter((post) => post.category === sidebarCategory) : sidebarPanel === 'tag-posts' ? sortedPosts.filter((post) => sidebarTag && post.tags.includes(sidebarTag)) : sortedPosts;
 
   useEffect(() => {
@@ -423,6 +439,8 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
         pendingArticle.current = undefined;
         townSceneRef.current?.cancelFocus();
         pendingPlace.current = undefined;
+        setChronicleOpen(false);
+        setActiveTourIndex(-1);
         setSearchOpen(false);
         inputRef.current?.blur();
         setHoveredTarget(undefined);
@@ -446,6 +464,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     setPreviewTag(undefined);
     setHoveredTarget(undefined);
     setHoverAnchor(undefined);
+    setChronicleOpen(false);
     if (navigation.surface !== 'town') pendingPlace.current = undefined;
   }, [navigation]);
 
@@ -472,6 +491,14 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
   };
   const selectPlace = (id: string) => {
     if (id === 'about' && surface === 'about') { setMobileSidebarOpen(false); return; }
+    if (id === 'chronicle') {
+      setChronicleOpen(true);
+      setMobileSidebarOpen(false);
+      setHoveredTarget(undefined);
+      setHoverAnchor(undefined);
+      setTouchTarget(undefined);
+      return;
+    }
     if (id !== 'about' && !friendLinks.some(friend => `friend:${friend.id}` === id)) return;
     const fromTown = surface === 'town' && window.location.pathname === '/';
     const camera = fromTown ? getTownCamera() : undefined;
@@ -508,6 +535,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
     if (fromTown && camera) preFocusCameraRef.current = camera;
     const entry = { id, camera };
     cancelPlace();
+    setChronicleOpen(false);
     void loadArticle(id).catch(() => {});
     setPreviewCategory(undefined);
     setPreviewTag(undefined);
@@ -715,12 +743,16 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
         {(surface === 'town' || (!isMobile && hasEnteredTown)) && <section className="town-home" hidden={surface !== 'town'} aria-hidden={surface !== 'town' ? true : undefined}>
           <h1 className="visually-hidden">{siteConfig.title} — {siteConfig.tagline}</h1>
           {resolvedLayout ? (
-            <TownStage active={surface === 'town'} initialCamera={navigation.restore?.camera} onSceneError={finishPlace} onSceneReady={focusPlace} target={touchTarget ?? hoveredTarget} matchingPostIds={matchingPostIds} onHoverTarget={onHoverTarget} onResolveTargetAnchor={onResolveTargetAnchor} onSelectTarget={selectSceneTarget} sceneRef={townSceneRef} posts={posts} layout={resolvedLayout} newPostIds={newPostIds} guidePostId={guidePostId} onTownExplored={markExplored} season={season} colorMode={colorMode} reducedMotion={reducedMotion} hoveredPost={hoveredPost} hoverAnchor={hoverAnchor} touchPost={touchPost} touchPlaceId={touchPlaceId} onCloseTouchPreview={() => setTouchTarget(undefined)} />
+            <TownStage active={surface === 'town'} initialCamera={navigation.restore?.camera} onSceneError={finishPlace} onSceneReady={focusPlace} target={touchTarget ?? hoveredTarget} matchingPostIds={matchingPostIds} arcSource={arcSource} relatedPostIds={relatedPostIds} tourPostIds={activeTour?.postIds} readPostIds={readPostIds} autoChatterEnabled={autoChatterEnabled} onHoverTarget={onHoverTarget} onResolveTargetAnchor={onResolveTargetAnchor} onSelectTarget={selectSceneTarget} sceneRef={townSceneRef} posts={posts} layout={resolvedLayout} newPostIds={newPostIds} guidePostId={guidePostId} onTownExplored={markExplored} season={season} colorMode={colorMode} reducedMotion={reducedMotion} hoveredPost={hoveredPost} hoverAnchor={hoverAnchor} touchPost={touchPost} touchPlaceId={touchPlaceId} onCloseTouchPreview={() => setTouchTarget(undefined)} />
           ) : layoutError ? (
             <EmptyView title="小镇地图暂时无法载入" copy="地图布局请求失败，请重试或前往档案页阅读。" action="重新载入地图" onAction={() => { setLayoutError(false); setLayoutRetry((value) => value + 1); }} />
           ) : (
             <div className="town-stage-wrap"><TownLoading ready={false} reducedMotion={reducedMotion} /></div>
           )}
+          {resolvedLayout && <div className="town-actions">
+            {tourRoutes.length > 0 && <button type="button" className={`town-caption-action ${activeTour ? 'is-active' : ''}`} onClick={() => setActiveTourIndex((idx) => (idx + 1 >= tourRoutes.length ? -1 : idx + 1))}>{icon('route')}<span>{activeTour ? `导览：${activeTour.label}` : '路线导览'}</span></button>}
+            {!reducedMotion && <button type="button" className={`town-caption-action ${autoChatterEnabled ? 'is-active' : ''}`} aria-pressed={autoChatterEnabled} onClick={() => setAutoChatterEnabled((value) => !value)}>{icon('bubble')}<span>{autoChatterEnabled ? '自动闲聊开' : '自动闲聊关'}</span></button>}
+          </div>}
           <p className="mobile-town-hint">点击建筑预览，再次点击或选择「阅读文章」打开；单指任意方向拖动小镇，双指捏合缩放。在小镇外滑动可浏览页面。</p>
           <div className="town-mobile-support">
             <div className="town-caption"><span><i className="caption-dot" /> {siteConfig.title} · {SEASON_PROFILES[season].label}季小镇</span><span>建筑即文章 / {resolvedLayout?.plots.length ?? 0} buildings / {posts.length} article floors</span><span className="caption-spacer" /><a href="/posts/" onClick={(event) => handleInternalClick(event, () => navigate('archive'))}>打开完整档案 {icon('arrow')}</a></div>
@@ -736,6 +768,7 @@ export default function TownBlogApp({ posts, layout, initialSurface = 'town', in
       </main>
       {blockedFriend && <div className="friend-visit-fallback" role="status"><span>浏览器拦截了新标签页。</span><a href={blockedFriend.url} target="_blank" rel="noreferrer noopener" onClick={() => setBlockedFriend(undefined)}>访问{blockedFriend.nickname}{icon('external')}</a><button type="button" aria-label="关闭跳转提示" onClick={() => setBlockedFriend(undefined)}>{icon('close')}</button></div>}
       {surface === 'town' && <PlaceTooltip id={hoveredPlaceId} anchor={placeAnchor} layout={resolvedLayout} />}
+      {chronicleOpen && <TownChronicleCard posts={posts} readPostIds={readPostIds} totals={viewSnapshot?.totals} onOpenPost={openArticle} onClose={() => setChronicleOpen(false)} />}
     </div>
   );
 }

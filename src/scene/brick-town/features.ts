@@ -1,3 +1,5 @@
+import { Color3 } from '@babylonjs/core/Maths/math.color.js';
+import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial.js';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import type { Scene } from '@babylonjs/core/scene.js';
@@ -16,14 +18,97 @@ const SHAFT_WIDTHS = [5, 4, 4, 3, 3, 2, 3] as const;
 const RING_FLOORS = new Set([1, 3, 5]);
 const LANTERN_WIDTH = 4;
 
-export function buildFeature(scene: Scene, feature: TownFeature, mobile = false) {
+export function buildFeature(scene: Scene, feature: TownFeature, mobile = false): {
+  root: TransformNode;
+  rotor: TransformNode | undefined;
+  meshes: Mesh[];
+  feature: TownFeature;
+  anchorY: number;
+} {
+  if (feature.kind === 'chronicle') return buildChronicleStele(scene, feature, mobile);
   return buildWindmill(scene, feature, mobile);
 }
 
 /**
- * One friend's house in the outlying hamlet, styled across four cozy variants
- * (`cottage`, `cafe`, `atelier`, `courtyard`). The name is rendered as a DOM
- * label, never as 3D text.
+ * The Town Chronicle Welcome Stele (镇志迎客碑): a miniature carved brick
+ * monument near the central windmill plaza with a stepped stone plinth, dark
+ * slate tablet with golden inscription bars, coral-brass capstone, and glowing
+ * welcome lantern finial.
+ */
+function buildChronicleStele(scene: Scene, feature: TownFeature, mobile = false) {
+  const root = new TransformNode(`feature:${feature.id}`, scene);
+  root.position.set(feature.x, GROUND_Y, feature.z);
+  root.rotation.y = -Math.PI * 0.22;
+  const kit = new BrickKit(scene, root, 'plastic', !mobile);
+  const id = feature.id;
+
+  kit.brick(0, 0, 0, 2, 2, C.roadLight, H * 0.45, false, id);
+  kit.box(0, H * 0.22, 0, 0.84, H * 0.42, 0.78, C.sand, 0, id);
+  kit.box(0, H * 0.62, 0, 0.68, H * 0.46, 0.56, C.cream, 0, id);
+
+  const tabletBaseY = H * 0.85;
+  const tabletH = H * 5.2;
+  kit.box(0, tabletBaseY + tabletH / 2, 0, 0.46, tabletH, 0.16, C.navy, 0, id);
+  for (const side of [-1, 1]) {
+    kit.box(side * 0.26, tabletBaseY + tabletH / 2, 0, 0.085, tabletH + H * 0.16, 0.21, C.ivory, 0, id);
+    kit.box(side * 0.26, tabletBaseY + H * 0.18, 0, 0.115, H * 0.34, 0.24, C.sand, 0, id);
+  }
+
+  for (const face of [-1, 1]) {
+    const fz = face * 0.092;
+    kit.box(0, tabletBaseY + tabletH - H * 0.72, fz, 0.24, 0.075, 0.024, C.yellow, 0, id);
+    const lineWidths = [0.32, 0.28, 0.31, 0.22];
+    lineWidths.forEach((lw, idx) => {
+      kit.box(0, tabletBaseY + tabletH - H * (1.55 + idx * 0.82), fz, lw, 0.042, 0.02, '#e8c468', 0, id);
+    });
+  }
+
+  const capBaseY = tabletBaseY + tabletH;
+  kit.box(0, capBaseY + H * 0.22, 0, 0.66, H * 0.42, 0.30, C.ivory, 0, id);
+  kit.box(0, capBaseY + H * 0.65, 0, 0.74, H * 0.48, 0.36, C.coral, 0, id);
+  kit.box(0, capBaseY + H * 1.12, 0, 0.56, H * 0.46, 0.28, C.red, 0, id);
+  kit.box(0, capBaseY + H * 1.54, 0, 0.34, H * 0.38, 0.20, C.coral, 0, id);
+
+  const finialY = capBaseY + H * 1.85;
+  kit.box(0, finialY, 0, 0.20, H * 0.28, 0.20, C.yellow, 0, id);
+  kit.box(0, finialY + H * 0.48, 0, 0.14, H * 0.66, 0.14, '#ffd26b', 0, id, true);
+  kit.box(0, finialY + H * 0.90, 0, 0.18, H * 0.20, 0.18, C.navy, 0, id);
+
+  const flowers: Array<[number, number, string]> = [
+    [-0.31, 0.28, C.coral],
+    [0.31, 0.28, C.yellow],
+    [-0.27, -0.26, C.yellow],
+    [0.27, -0.26, C.coral],
+  ];
+  for (const [fx, fz, bloom] of flowers) {
+    kit.cylinder(fx, H * 0.56, fz, 0.13, 0.10, C.leaf, id);
+    kit.cylinder(fx, H * 0.80, fz, 0.085, 0.06, bloom, id);
+  }
+
+  const meshes = kit.flush(`feature:${feature.id}`);
+  for (const mesh of meshes) {
+    const isSteleLantern = Boolean(mesh.metadata?.glass && mesh.metadata?.baseColor === '#ffd26b');
+    mesh.metadata = {
+      ...mesh.metadata,
+      postId: undefined,
+      featureId: feature.id,
+      ...(isSteleLantern ? { steleGlowHex: '#ffd26b' } : {}),
+    };
+    if (isSteleLantern) {
+      const mat = mesh.material as PBRMaterial | null;
+      if (mat) {
+        mat.emissiveColor = Color3.FromHexString('#ffd26b');
+        mat.emissiveIntensity = 0.25;
+      }
+    }
+  }
+  return { root, rotor: undefined, meshes, feature, anchorY: finialY + H * 1.65 };
+}
+
+/**
+ * One friend's house in the outlying hamlet. Deliberately simpler than an
+ * article building: a single lit floor, a coloured gable roof, a mailbox and a
+ * porch lamp. The name is rendered as a DOM label, never as 3D text.
  */
 export function buildFriendHut(scene: Scene, hut: TownFriendHut, mobile = false) {
   const root = new TransformNode(`friend-hut:${hut.id}`, scene);

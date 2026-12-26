@@ -17,26 +17,60 @@ import { BOARD, buildWorld, randomFor } from './world';
 import { buildFeature, buildFriendHut, buildHamletGazebo } from './features';
 import { buildHouse, FLOOR_HEIGHT, GROUND_Y } from './buildings';
 import { buildMinifig, poseMinifig } from './minifig';
-import { addNightVisitor, createLife, greetCitizen, tickLife } from './life';
+import { addNightVisitor, createLife, pokeCitizen, tickLife } from './life';
 import { weatherIsPrecipitating } from '../../data/town-weather';
 import { blendTownDaylight, daylightStep, getTownDaylight } from '../../data/town-daylight';
 import { SEASON_PROFILES } from '../../data/town-seasons';
+import {
+  CHAT_DUETS,
+  chatterForPost,
+  GUARD_CHASE_LINE,
+  HOP_LINES,
+  POKE_LINES,
+  POSTMAN_LINES,
+  THIEF_ESCAPE_LINES,
+} from '../../data/town-chatter';
 import { createSeasonController } from './seasons';
 import { createWeatherController } from './weather';
 import { attachTownWaterShader } from './water-shader';
 import { createTownAtmosphere } from './atmosphere';
+import { createTownTrails, type TownArcSpec } from './trails';
 import { createPostNoticeProjector } from './post-notices';
 import type { PostNoticeFrame } from '../../data/town-post-notices';
-import type { TownLayout } from '../../data/town-layout';
+import { TOWN_CAMERA_ALPHA, type TownLayout } from '../../data/town-layout';
 import { clampToTownTerrain, townTerrainBounds } from '../../data/town-outline';
-import type { TownCameraPose, TownSceneProps, TownTarget } from './types';
+import type {
+  ChatterBubbleItem,
+  ChatterBubbleKind,
+  TownCameraPose,
+  TownPostSummary,
+  TownSceneProps,
+  TownTarget,
+} from './types';
 import { targetVisualState, stepGlass, targetKey, type TownInteractiveBuilding, type TownInteractiveTarget } from './interaction';
 import { ARTICLE_FOCUS_MS, clampToPanBounds, getArticleFocusPose, getCameraPanBounds, getDragPanDelta } from './view';
 import { configureTownEdgeShadows, edgeCloseAmount, TownEdgeField, townEdgeState, worldEdgeVisibility } from './edge-reveal';
 
-export type SceneState = Pick<TownSceneProps,'target'|'matchingPostIds'|'newPostIds'|'guidePostId'|'colorMode'|'reducedMotion'|'season'>;
+export type SceneState = Pick<
+  TownSceneProps,
+  | 'target'
+  | 'matchingPostIds'
+  | 'newPostIds'
+  | 'guidePostId'
+  | 'arcSource'
+  | 'relatedPostIds'
+  | 'tourPostIds'
+  | 'readPostIds'
+  | 'autoChatterEnabled'
+  | 'colorMode'
+  | 'reducedMotion'
+  | 'season'
+> & {
+  posts?: readonly TownPostSummary[];
+};
 export type SceneCallbacks = Pick<TownSceneProps,'onHoverTarget'|'onResolveTargetAnchor'|'onSelectTarget'|'onTownExplored'> & {
   onResolveNewPostAnchors?: (frame: PostNoticeFrame) => void;
+  onChatterFrame?: (items: ChatterBubbleItem[]) => void;
 };
 const color=(hex:string)=>Color3.FromHexString(hex);
 // Discover desktop AO while React hydrates, not after scene construction. Its
@@ -78,7 +112,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   scene.imageProcessingConfiguration.toneMappingType=ImageProcessingConfiguration.TONEMAPPING_ACES;
   scene.imageProcessingConfiguration.contrast=1.09;
   const saved=initial.initialCamera;
-  const camera=new ArcRotateCamera('diorama-camera',Math.PI*0.68,0.96,36,new Vector3(saved?.x??0,saved?.y??0.2,saved?.z??0),scene);
+  const camera=new ArcRotateCamera('diorama-camera',TOWN_CAMERA_ALPHA,0.96,36,new Vector3(saved?.x??0,saved?.y??0.2,saved?.z??0),scene);
   camera.mode=Camera.ORTHOGRAPHIC_CAMERA;
   camera.minZ=0.1;camera.maxZ=160;
   // Deliberate fixed composition keeps the article frontage readable. Zoom is
@@ -137,10 +171,14 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const houses=layout.plots.map(p=>buildHouse(scene,p,mobile));
   const houseMeshes=houses.flatMap(h=>h.meshes);
   const features=(layout.features??[]).map(feature=>buildFeature(scene,feature,mobile));
-  const rotorMeshes=new Set(features.flatMap(model=>model.rotor.getChildMeshes()));
+  const rotorMeshes=new Set(features.flatMap(model=>model.rotor?model.rotor.getChildMeshes():[]));
   const huts=(layout.hamlet?.huts??[]).map(hut=>buildFriendHut(scene,hut,mobile));
   const hamletGazebo=layout.hamlet?buildHamletGazebo(scene,layout.hamlet.center,mobile):undefined;
   const gazeboMeshes=hamletGazebo?.meshes??[];
+  const houseByPostId=new Map<string,(typeof houses)[number]>();
+  for(const house of houses)for(const postId of house.ids)houseByPostId.set(postId,house);
+  let postsList:readonly TownPostSummary[]=initial.posts??[];
+  let postsById=new Map(postsList.map(p=>[p.id,p]));
   const places=[
     ...features.map(model=>({...model.feature,anchorY:model.anchorY,meshes:model.meshes})),
     ...huts.map(model=>({...model.hut,id:`friend:${model.hut.id}`,anchorY:model.anchorY,meshes:model.meshes})),
@@ -157,6 +195,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const waterShader=attachTownWaterShader(scene,world.waterMeshes);
   const atmosphere=createTownAtmosphere({scene,world,houses,seed:layout.seed,mobile});
   const roadMaterials=Array.from(new Set(world.roadMeshes.map(m=>m.material as PBRMaterial).filter(Boolean)));
+  const trails=createTownTrails({scene,houses,mobile});
   const seasons=createSeasonController({scene,world,mobile,seed:layout.seed,surfaces:[...world.snowSurfaces,...houses.flatMap(h=>h.snowSurfaces)]});
   const weather=createWeatherController(scene,layout.seed,mobile);
   seasons.set(initial.season,initial.reducedMotion);
@@ -247,6 +286,73 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const dayGlass=color('#5e97a4'),nightGlass=color('#edbd6d');
   const citizens=createLife(layout,randomFor(`${layout.seed}:residents`));
   const figures=citizens.map((person,index)=>buildMinifig(scene,person.role,index,mobile));
+  type ActiveChatter={
+    id:string;
+    citizenIndex:number;
+    text:string;
+    kind:ChatterBubbleKind;
+    expiresAt:number;
+    postId?:string;
+    postTitle?:string;
+  };
+  const activeBubbles=new Map<number,ActiveChatter>();
+  const activeDuets=new Map<number,{partnerIndex:number;line1:string;line2:string;id1:string;id2:string}>();
+  let bubbleSeq=0,pokeCursor=0,hopCursor=0,duetCursor=0,postmanCursor=0,thiefCursor=0,ambientCursor=0;
+  let nextAmbientAt=3.5,lastChatterProjectAt=0,chatterDirty=false,lastChatterSignature='';
+  const resolvePlotIds=(postIds?:readonly string[])=>{
+    const set=new Set<string>();
+    if(!postIds)return set;
+    for(const postId of postIds){
+      const house=houseByPostId.get(postId);
+      if(house)set.add(house.plot.id);
+    }
+    return set;
+  };
+  const roofAnchorOf=(house:(typeof houses)[number])=>({
+    x:house.plot.x,
+    y:GROUND_Y+house.roofY+0.15,
+    z:house.plot.z,
+  });
+  const syncTownOverlays=(next:SceneState)=>{
+    if(next.posts&&next.posts!==postsList){
+      postsList=next.posts;
+      postsById=new Map(postsList.map(p=>[p.id,p]));
+    }
+    trails.setReadPlots(resolvePlotIds(next.readPostIds));
+
+    const arcs:TownArcSpec[]=[];
+    if(next.tourPostIds&&next.tourPostIds.length>=2){
+      const tourHouses:(typeof houses)[number][]=[];
+      for(const postId of next.tourPostIds){
+        const house=houseByPostId.get(postId);
+        if(!house)continue;
+        if(tourHouses.length===0||tourHouses[tourHouses.length-1].plot.id!==house.plot.id){
+          tourHouses.push(house);
+        }
+      }
+      for(let i=0;i<tourHouses.length-1;i++){
+        arcs.push({
+          from:roofAnchorOf(tourHouses[i]),
+          to:roofAnchorOf(tourHouses[i+1]),
+          color:'#f5b942',
+        });
+      }
+    }else if(next.arcSource&&next.relatedPostIds&&next.relatedPostIds.length>0){
+      const source=houseByPostId.get(next.arcSource.id);
+      if(source){
+        const fromPt=roofAnchorOf(source);
+        const usedPlots=new Set([source.plot.id]);
+        for(const relatedId of next.relatedPostIds){
+          if(arcs.length>=4)break;
+          const destHouse=houseByPostId.get(relatedId);
+          if(!destHouse||usedPlots.has(destHouse.plot.id))continue;
+          usedPlots.add(destHouse.plot.id);
+          arcs.push({from:fromPt,to:roofAnchorOf(destHouse),color:'#38bdf8'});
+        }
+      }
+    }
+    trails.setArcs(arcs);
+  };
   let nightVisitorSlot=-1;
   function considerNightVisitor() {
     if(!townNight||nightVisitorSlot===weatherSlot)return;
@@ -297,8 +403,15 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       mat.clearCoat.roughness=0.21-wetSheen*0.11;
       mat.roughness=0.29-wetSheen*0.08;
     }
+    const steleWarm=color('#ffd26b');
     for(const m of [...houseMeshes,...placeMeshes])if(m.metadata.glass){
-      const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
+      const mat=m.material as PBRMaterial;
+      if(m.metadata.steleGlowHex){
+        mat.emissiveColor.copyFrom(steleWarm);
+        mat.emissiveIntensity=0.25+night*1.35;
+        continue;
+      }
+      mat.emissiveColor.copyFrom(windowColor);mat.emissiveIntensity=night*1.65;
       Color3.LerpToRef(dayGlass,nightGlass,night,mat.albedoColor);
     }
     for(const m of world.lamps){const mat=m.material as PBRMaterial;mat.emissiveColor.copyFrom(lampColor);mat.emissiveIntensity=night*1.65;}
@@ -321,6 +434,16 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       registerBuildingMeshes();
     }
     state={...next};if(environmentChanged)lighting();
+    syncTownOverlays(state);
+    if(!state.autoChatterEnabled||state.reducedMotion){
+      if(activeBubbles.size>0||lastChatterSignature!==''){
+        for(const [idx,item] of activeBubbles){
+          if(state.reducedMotion||(item.kind!=='poke'&&item.kind!=='hop'))activeBubbles.delete(idx);
+        }
+        activeDuets.clear();
+        chatterDirty=true;
+      }
+    }
     if(state.reducedMotion)seasons.tick(0,true);
     const target=flightTarget??state.target;
     const nextHighlightSignature=JSON.stringify([target,state.matchingPostIds,state.season]);
@@ -477,7 +600,27 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     if(select&&!down.moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<7){
       const hit=pick(e);
       if(hit&&'kind' in hit)callbacks().onSelectTarget(hit,e.pointerType);
-      else if(hit&&'citizen' in hit){greetCitizen(citizens[hit.citizen],camera.position);clearHover();}
+      else if(hit&&'citizen' in hit){
+        const citizenIndex=hit.citizen;
+        const person=citizens[citizenIndex];
+        if(person){
+          const res=pokeCitizen(person,camera.position,elapsed);
+          if(!state.reducedMotion){
+            const text=res.hopped
+              ? HOP_LINES[(hopCursor++)%HOP_LINES.length]
+              : POKE_LINES[(pokeCursor++)%POKE_LINES.length];
+            activeBubbles.set(citizenIndex,{
+              id:`poke:${++bubbleSeq}`,
+              citizenIndex,
+              text,
+              kind:res.hopped?'hop':'poke',
+              expiresAt:elapsed+(res.hopped?3.8:3.4),
+            });
+            chatterDirty=true;
+          }
+        }
+        clearHover();
+      }
       else clearHover();
     }
     releasePointer(down.pointerId);
@@ -580,9 +723,9 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     else if(light!==lightTarget&&(now-lastLightAt>=100||now>=lightUntil))applyLighting(now);
     if(!state.reducedMotion){
       tickLife(citizens,dt,layout,{night:townNight,rainy});
-      for(const model of features)model.rotor.rotation.z=(model.rotor.rotation.z+dt*Math.PI/22.5)%(Math.PI*2);
+      for(const model of features)if(model.rotor)model.rotor.rotation.z=(model.rotor.rotation.z+dt*Math.PI/22.5)%(Math.PI*2);
       // Refresh moving sail shadows four times a second, retaining the town cache.
-      if(features.length&&now-lastRotorShadow>=250){shadows.getShadowMap()?.resetRefreshCounter();lastRotorShadow=now;}
+      if(features.some(model=>model.rotor)&&now-lastRotorShadow>=250){shadows.getShadowMap()?.resetRefreshCounter();lastRotorShadow=now;}
     }
     citizens.forEach((p,i)=>{
       const f=figures[i];f.root.position.set(p.position.x,GROUND_Y,p.position.z);
@@ -606,6 +749,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
       if(guardIndex>=0&&figures[guardIndex]?.lantern?.isEnabled())guardPos=citizens[guardIndex].position;
     }
     atmosphere.tick(dt,elapsed,{season:state.season,night:light.night,reducedMotion:state.reducedMotion,guardPos});
+    trails.tick(elapsed,{night:light.night,reducedMotion:state.reducedMotion});
     let glassAnimating=false;
     for(const part of targets){
       part.glass=stepGlass(part.glass,part.glassTarget,dt,state.reducedMotion);
@@ -620,6 +764,172 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
     const renderStarted=performance.now();scene.render();const renderCost=performance.now()-renderStarted;frames++;
     const noticeFrame=postNotices.project(state.newPostIds, state.guidePostId, canvas.clientWidth, canvas.clientHeight);
     if(noticeFrame)callbacks().onResolveNewPostAnchors?.(noticeFrame);
+    // Citizen chatter bubble scheduling & throttled 3D->2D projection.
+    const chatterOn=!state.reducedMotion;
+    for(const [idx,item] of activeBubbles){
+      const p=citizens[idx];
+      const visibleCitizen=!!p&&p.opacity>0.15&&p.state!=='inside'&&p.state!=='resident'&&p.state!=='gone';
+      if(!visibleCitizen||elapsed>=item.expiresAt){
+        activeBubbles.delete(idx);
+        chatterDirty=true;
+      }
+    }
+    if(chatterOn&&state.autoChatterEnabled){
+      citizens.forEach((p,idx)=>{
+        if(p.role==='guard'&&p.chasing){
+          const cur=activeBubbles.get(idx);
+          if(!cur||cur.kind!=='alert'){
+            activeBubbles.set(idx,{id:`alert:${++bubbleSeq}`,citizenIndex:idx,text:GUARD_CHASE_LINE,kind:'alert',expiresAt:elapsed+0.7});
+            chatterDirty=true;
+          }else{
+            cur.expiresAt=elapsed+0.5;
+          }
+        }else if(p.role==='thief'&&p.state==='escaping'&&p.opacity>0.35){
+          const cur=activeBubbles.get(idx);
+          if(!cur||cur.kind!=='alert'){
+            activeBubbles.set(idx,{id:`alert:${++bubbleSeq}`,citizenIndex:idx,text:THIEF_ESCAPE_LINES[(thiefCursor++)%THIEF_ESCAPE_LINES.length],kind:'alert',expiresAt:elapsed+3.2});
+            chatterDirty=true;
+          }
+        }
+      });
+
+      if(!focusFlight){
+        const liveSpeakerIds=new Set<number>();
+        citizens.forEach((p,idx)=>{
+          if(p.conversationLeft>0&&!p.chattingSecond&&p.companion){
+            const partnerIndex=citizens.indexOf(p.companion);
+            if(partnerIndex<0)return;
+            liveSpeakerIds.add(idx);
+            let duet=activeDuets.get(idx);
+            if(!duet){
+              const pair=CHAT_DUETS[(duetCursor++)%CHAT_DUETS.length];
+              duet={partnerIndex,line1:pair[0],line2:pair[1],id1:`duet:${++bubbleSeq}`,id2:`duet:${++bubbleSeq}`};
+              activeDuets.set(idx,duet);
+            }
+            const firstHalf=p.conversationLeft>=2.2;
+            const speakerIdx=firstHalf?idx:duet.partnerIndex;
+            const otherIdx=firstHalf?duet.partnerIndex:idx;
+            const speakerId=firstHalf?duet.id1:duet.id2;
+            const speakerText=firstHalf?duet.line1:duet.line2;
+            const otherCur=activeBubbles.get(otherIdx);
+            if(otherCur?.kind==='duet'){activeBubbles.delete(otherIdx);chatterDirty=true;}
+            const cur=activeBubbles.get(speakerIdx);
+            if(!cur||(cur.kind!=='poke'&&cur.kind!=='hop'&&cur.id!==speakerId)){
+              activeBubbles.set(speakerIdx,{
+                id:speakerId,
+                citizenIndex:speakerIdx,
+                text:speakerText,
+                kind:'duet',
+                expiresAt:elapsed+2.5,
+              });
+              chatterDirty=true;
+            }
+          }
+        });
+        for(const [speakerIdx,duet] of activeDuets){
+          if(!liveSpeakerIds.has(speakerIdx)){
+            if(activeBubbles.get(speakerIdx)?.kind==='duet'){activeBubbles.delete(speakerIdx);chatterDirty=true;}
+            if(activeBubbles.get(duet.partnerIndex)?.kind==='duet'){activeBubbles.delete(duet.partnerIndex);chatterDirty=true;}
+            activeDuets.delete(speakerIdx);
+          }
+        }
+      }
+
+      if(!focusFlight&&elapsed>=nextAmbientAt){
+        nextAmbientAt=elapsed+8.6+(bubbleSeq%3)*0.6;
+        let ambientCount=0;
+        for(const item of activeBubbles.values()){
+          if(item.kind==='ambient'||item.kind==='duet'||item.kind==='postman')ambientCount++;
+        }
+        if(ambientCount<2&&canvas.clientWidth>0&&canvas.clientHeight>0){
+          const vp=camera.viewport.toGlobal(canvas.clientWidth,canvas.clientHeight);
+          const xform=scene.getTransformMatrix();
+          const eligible:number[]=[];
+          citizens.forEach((p,idx)=>{
+            if(activeBubbles.has(idx))return;
+            if(p.role==='thief'||p.chasing||p.state!=='walking'||p.opacity<0.65)return;
+            if(worldEdgeVisibility(scene,p.position.x,0,p.position.z)<0.75)return;
+            const proj=Vector3.Project(new Vector3(p.position.x,GROUND_Y+1.18,p.position.z),Matrix.IdentityReadOnly,xform,vp);
+            if(proj.z>=0&&proj.z<=1&&proj.x>=64&&proj.x<=canvas.clientWidth-64&&proj.y>=56&&proj.y<=canvas.clientHeight-56){
+              eligible.push(idx);
+            }
+          });
+          if(eligible.length>0){
+            const chosenIdx=eligible[(ambientCursor++)%eligible.length];
+            const person=citizens[chosenIdx];
+            if(person.isPostman){
+              activeBubbles.set(chosenIdx,{
+                id:`postman:${++bubbleSeq}`,
+                citizenIndex:chosenIdx,
+                text:POSTMAN_LINES[(postmanCursor++)%POSTMAN_LINES.length],
+                kind:'postman',
+                expiresAt:elapsed+5.5,
+              });
+              chatterDirty=true;
+            }else{
+              let nearestHouse:(typeof houses)[number]|undefined;
+              let nearestDist=6.2;
+              for(const house of houses){
+                const d=Math.hypot(house.plot.x-person.position.x,house.plot.z-person.position.z);
+                if(d<nearestDist){nearestDist=d;nearestHouse=house;}
+              }
+              let chosenPost:TownPostSummary|undefined;
+              if(nearestHouse&&nearestHouse.ids.length>0){
+                const pid=nearestHouse.ids[(ambientCursor+chosenIdx)%nearestHouse.ids.length];
+                chosenPost=postsById.get(pid);
+              }
+              if(!chosenPost&&postsList.length>0){
+                chosenPost=postsList[(ambientCursor+chosenIdx)%postsList.length];
+              }
+              if(chosenPost){
+                activeBubbles.set(chosenIdx,{
+                  id:`ambient:${++bubbleSeq}`,
+                  citizenIndex:chosenIdx,
+                  text:chatterForPost(chosenPost),
+                  kind:'ambient',
+                  expiresAt:elapsed+5.5,
+                  postId:chosenPost.id,
+                  postTitle:chosenPost.title,
+                });
+                chatterDirty=true;
+              }
+            }
+          }
+        }
+      }
+    }
+    if(chatterDirty||viewChanged||(chatterOn&&activeBubbles.size>0&&now-lastChatterProjectAt>=80)){
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      const projected:ChatterBubbleItem[]=[];
+      if(chatterOn&&w>0&&h>0&&activeBubbles.size>0){
+        const vp=camera.viewport.toGlobal(w,h);
+        const xform=scene.getTransformMatrix();
+        for(const item of activeBubbles.values()){
+          const p=citizens[item.citizenIndex];
+          if(!p||p.opacity<=0.15)continue;
+          if(worldEdgeVisibility(scene,p.position.x,0,p.position.z)<0.3)continue;
+          const pt=Vector3.Project(new Vector3(p.position.x,GROUND_Y+1.18,p.position.z),Matrix.IdentityReadOnly,xform,vp);
+          if(pt.z>=0&&pt.z<=1&&pt.x>=24&&pt.x<=w-24&&pt.y>=28&&pt.y<=h-24){
+            projected.push({
+              id:item.id,
+              citizenIndex:item.citizenIndex,
+              text:item.text,
+              kind:item.kind,
+              x:Math.round(pt.x*10)/10,
+              y:Math.round(pt.y*10)/10,
+              ...(item.postId?{postId:item.postId,postTitle:item.postTitle}:{}),
+            });
+          }
+        }
+      }
+      chatterDirty=false;
+      lastChatterProjectAt=now;
+      const nextChatterSignature=projected.map(item=>`${item.id}:${item.text}:${Math.round(item.x)}:${Math.round(item.y)}`).join('|');
+      if(nextChatterSignature!==lastChatterSignature){
+        lastChatterSignature=nextChatterSignature;
+        callbacks().onChatterFrame?.(projected);
+      }
+    }
     if(!firstFramePublished&&scene.isReady()){
       // A render call can finish while shader/texture imports are still pending.
       // Keep the loader until the base town can actually be drawn.
@@ -668,6 +978,6 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   if(!paused&&inView&&visible){canvas.dataset.renderLoop='active';engine.runRenderLoop(render);}
   return {
     update,getCameraPose,setCameraPose,captureReturnView,focusPost,focusPlace,cancelFocus,setPaused,
-    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
+    dispose(){cancelFocus();disposed=true;window.clearTimeout(weatherWakeTimer);engine.stopRenderLoop(render);resize.disconnect();observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerleave',onLeave);canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onCancel);pointers.clear();pinch=undefined;down=undefined;ao?.dispose();atmosphere.dispose();trails.dispose();seasons.dispose();weather.dispose();scene.dispose();engine.dispose();},
   };
 }
