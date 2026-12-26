@@ -11,6 +11,7 @@ export interface FriendLink {
   avatar: string;
   url: string;
   description?: string;
+  tags?: string[];
 }
 
 interface SiteConfig {

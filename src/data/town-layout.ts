@@ -59,7 +59,7 @@ export interface TownEntity {
 
 export interface TownFeature extends Point {
   id: string;
-  kind: 'about';
+  kind: 'about' | 'chronicle';
   width: number;
   depth: number;
   title: string;
@@ -109,10 +109,16 @@ const createTownHamlet = (friends: { id: string }[]): TownHamlet | undefined => 
   return { center, radius, huts, path: [...ring, { x: 11.5, z: -6.8 }, { x: 9.2, z: 1.6 }] };
 };
 
-export const townFeatures: TownFeature[] = [{
-  id: 'about', kind: 'about', x: 0, z: 0, width: 2.24, depth: 2,
-  title: '关于', summary: '关于作者，以及这座积木小镇。', href: '/about/',
-}];
+export const townFeatures: TownFeature[] = [
+  {
+    id: 'about', kind: 'about', x: 0, z: 0, width: 2.24, depth: 2,
+    title: '关于', summary: '关于作者，以及这座积木小镇。', href: '/about/',
+  },
+  {
+    id: 'chronicle', kind: 'chronicle', x: -2.30, z: 2.15, width: 0.96, depth: 0.96,
+    title: '镇志迎客碑', summary: '小镇建镇记录、馆藏字数与探索足迹。', href: '/about/',
+  },
+];
 
 export interface TownLayout {
   seed: string;
