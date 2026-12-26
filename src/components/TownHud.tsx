@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { TownPostSummary, TownQualityMode, TownWeatherMode } from '../scene/brick-town/types';
+import type { TownPostSummary, TownWeatherMode } from '../scene/brick-town/types';
 import type { TownTourRoute } from '../data/town-relations';
 
 export type TownHudProps = {
@@ -23,8 +23,6 @@ export type TownHudProps = {
   onResetCamera: () => void;
   weatherMode: TownWeatherMode;
   onCycleWeather: () => void;
-  qualityMode: TownQualityMode;
-  onToggleQuality: () => void;
   tours?: readonly TownTourRoute[];
   activeTourId?: string;
   readPostIds?: readonly string[];
@@ -95,8 +93,6 @@ export default function TownHud({
   onResetCamera,
   weatherMode,
   onCycleWeather,
-  qualityMode,
-  onToggleQuality,
   tours,
   activeTourId,
   readPostIds = [],
@@ -443,18 +439,6 @@ export default function TownHud({
             <HudIcon d={weather.icon} />
             <span className="town-hud-weather-full">{weather.label}</span>
             <span className="town-hud-weather-short">{weather.shortLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`town-hud-btn town-hud-quality-btn ${qualityMode === 'high' ? 'is-active' : ''}`}
-            aria-pressed={qualityMode === 'high'}
-            aria-label={`切换画质，当前：${qualityMode === 'high' ? '高清' : '标准'}`}
-            title="切换 3D 渲染画质（标准 / 高清）"
-            onClick={onToggleQuality}
-          >
-            <HudIcon d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3ZM12 12l8-4.5M12 12v9M12 12 4 7.5" />
-            <span>{qualityMode === 'high' ? '高清' : '标准'}</span>
           </button>
 
           {onCapturePostcard && (

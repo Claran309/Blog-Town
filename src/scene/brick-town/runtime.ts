@@ -92,8 +92,13 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   const mobile=window.matchMedia('(max-width: 720px)').matches;
   const engine=new Engine(canvas,true,{stencil:true,preserveDrawingBuffer:false,powerPreference:'default'});
   let qualityMode: TownQualityMode = initial.qualityMode ?? 'standard';
-  const dprForQuality = (mode: TownQualityMode) => mobile ? 1 : (mode === 'high' ? 2 : 1.25);
-  engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,dprForQuality(qualityMode)));
+  const setResolution = (mode: TownQualityMode) => {
+    const dpr = window.devicePixelRatio || 1;
+    const standard = Math.min(dpr, mobile ? 1 : 1.25);
+    const ratio = mode === 'high' ? Math.min(2, Math.max(1.5, dpr)) : standard;
+    engine.setHardwareScalingLevel(1 / ratio);
+  };
+  setResolution(qualityMode);
   canvas.dataset.qualityMode = qualityMode;
   let disposed=false;
   let paused=false;
@@ -1238,7 +1243,7 @@ export function mountBrickTown(canvas:HTMLCanvasElement,layout:TownLayout,initia
   function setQuality(mode:TownQualityMode){
     if(disposed)return;
     qualityMode=mode;
-    if(!mobile)engine.setHardwareScalingLevel(1/Math.min(window.devicePixelRatio,mode==='high'?2:1.25));
+    setResolution(mode);
     if(fxaa)fxaa.samples=mode==='high'?2:1;
     canvas.dataset.qualityMode=mode;
     fit(true);

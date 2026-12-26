@@ -800,6 +800,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: var(--ink);
   background: var(--accent-soft);
 }
+.mode-button.town-quality[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  color: var(--blue);
+  background: var(--accent-soft);
+}
 
 .season-control {
   display: inline-flex;
@@ -936,10 +941,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   z-index: 32;
   width: 264px;
   padding: 14px 16px;
-  transform: translate(16px, -100%);
+  transform: none;
   pointer-events: none;
 }
-.town-tooltip.is-flipped { transform: translate(calc(-100% - 16px), -100%); }
 .tooltip-meta {
   display: flex;
   justify-content: space-between;
@@ -2643,6 +2647,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mode-night .heading-level-marker.is-copied {
   color: #86efac;
   background: rgba(22, 163, 74, 0.22);
+}
+.heading-level-marker.is-failed {
+  color: #b91c1c;
+  background: #fee2e2;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.mode-night .heading-level-marker.is-failed {
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.24);
 }
 .heading-toggle {
   position: relative;
@@ -4717,6 +4731,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-color: #4ade80;
   background: rgba(74, 222, 128, 0.16);
   color: #86efac;
+}
+.article-share-btn.is-failed {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.1);
+  color: #991b1b;
+}
+.mode-night .article-share-btn.is-failed {
+  border-color: #f87171;
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+.article-body img[role='button']:focus-visible,
+.article-cover img[role='button']:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
 }
 .article-share-btn:disabled {
   opacity: 0.65;
