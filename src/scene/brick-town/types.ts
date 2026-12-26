@@ -46,6 +46,7 @@ export type TownTarget = { kind: 'post' | 'place'; id: string };
 export type TownSceneProps = {
   posts: TownPostSummary[];
   layout?: TownLayout;
+  active?: boolean;
   initialCamera?: TownCameraPose;
   target?: TownTarget;
   matchingPostIds?: readonly string[];
