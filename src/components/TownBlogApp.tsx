@@ -83,7 +83,6 @@ type TownStageProps = TownSceneProps & {
   onPrefetch: (id: string) => void;
   onOpenArticle: (id: string) => void;
   onCycleWeather: () => void;
-  onToggleQuality: () => void;
   tours: readonly TownTourRoute[];
   activeTourId?: string;
   onSelectTour: (tourId?: string) => void;
@@ -115,7 +114,6 @@ function TownStage({
   onPrefetch,
   onOpenArticle,
   onCycleWeather,
-  onToggleQuality,
   tours,
   activeTourId,
   onSelectTour,
@@ -200,8 +198,6 @@ function TownStage({
           }}
           weatherMode={weatherMode}
           onCycleWeather={onCycleWeather}
-          qualityMode={qualityMode}
-          onToggleQuality={onToggleQuality}
           tours={tours}
           activeTourId={activeTourId}
           readPostIds={sceneProps.readPostIds}
@@ -1934,6 +1930,22 @@ export default function TownBlogApp({
             >
               {icon(searchOpen ? 'close' : 'search')}
             </button>
+            {surface === 'town' && (
+              <button
+                type="button"
+                className="mode-button town-quality"
+                aria-pressed={qualityMode === 'high'}
+                aria-label={`切换画质，当前：${qualityMode === 'high' ? '高清' : '标准'}`}
+                title={qualityMode === 'high' ? '切换到标准画质' : '切换到高清画质（超采样抗锯齿）'}
+                onClick={toggleQualityMode}
+              >
+                <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <rect x="3" y="4" width="18" height="13" rx="2" />
+                  <path d="M12 17v3m-4 0h8" />
+                </svg>
+                <span>{qualityMode === 'high' ? '高清' : '标准'}</span>
+              </button>
+            )}
             <button className="mode-button" onClick={toggleColorMode} aria-label="切换昼夜模式">
               {colorMode === 'day' ? icon('moon') : icon('sun')}
               <span>{colorMode === 'day' ? '夜间' : '日间'}</span>
@@ -2020,7 +2032,6 @@ export default function TownBlogApp({
                   weatherMode={weatherMode}
                   qualityMode={qualityMode}
                   onCycleWeather={cycleWeatherMode}
-                  onToggleQuality={toggleQualityMode}
                   tours={TOWN_TOUR_ROUTES}
                   activeTourId={activeTourId}
                   onSelectTour={handleSelectTour}
@@ -2633,12 +2644,33 @@ function SearchDropdown({
   );
 }
 
+function getTooltipPosition(
+  anchor: SceneAnchor,
+  {
+    width = 264,
+    estimatedHeight = 180,
+    preferAbove = false,
+  }: { width?: number; estimatedHeight?: number; preferAbove?: boolean } = {},
+) {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+  const flipLeft = anchor.x + width + 28 > vw;
+  const left = flipLeft
+    ? Math.max(12, anchor.x - width - 16)
+    : Math.min(vw - width - 12, Math.max(12, anchor.x + 16));
+  const rawTop = preferAbove ? anchor.y - estimatedHeight - 12 : anchor.y - 16;
+  const maxTop = Math.max(76, vh - estimatedHeight - 12);
+  const top = Math.max(76, Math.min(rawTop, maxTop));
+  return { left, top, flipLeft };
+}
+
 function PlaceTooltip({ id, anchor, layout }: { id?: string; anchor?: SceneAnchor; layout?: TownLayout }) {
   if (!id || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return null;
   const companion = id.startsWith('companion:') ? getTownCompanion(id) : undefined;
-  const width = companion ? 200 : 264;
-  const left = Math.max(12, Math.min(anchor.x + 16, window.innerWidth - width - 12));
-  const top = Math.max(76, Math.min(anchor.y + 16, window.innerHeight - (companion ? 92 : 170)));
+  const { left, top } = getTooltipPosition(anchor, {
+    width: companion ? 200 : 264,
+    estimatedHeight: companion ? 56 : 148,
+  });
   return (
     <div
       className={`town-tooltip town-place-tooltip ${companion ? 'is-companion-nameplate' : ''}`}
@@ -2689,12 +2721,17 @@ function PlaceSummary({ id, layout }: { id: string; layout?: TownLayout }) {
 
 function TownTooltip({ post, anchor }: { post?: TownPostSummary; anchor?: SceneAnchor }) {
   if (!post || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return null;
-  const flip = anchor.x + 264 + 16 > window.innerWidth;
+  const estimatedHeight = post.tags.length > 0 ? 196 : 168;
+  const { left, top, flipLeft } = getTooltipPosition(anchor, {
+    width: 264,
+    estimatedHeight,
+    preferAbove: true,
+  });
   return (
-    <div className={`town-tooltip ${flip ? 'is-flipped' : ''}`} style={{ left: anchor.x, top: anchor.y }}>
+    <div className={`town-tooltip ${flipLeft ? 'is-flipped' : ''}`} style={{ left, top }}>
       <div className="tooltip-meta">
         <span>{post.category}</span>
-        <span>{post.readingTime} 分钟</span>
+        <span>{post.wordCount.toLocaleString()} 字 · {post.readingTime} 分钟</span>
       </div>
       <strong>{post.title}</strong>
       <p>{post.description}</p>

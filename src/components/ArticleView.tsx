@@ -48,10 +48,13 @@ const copyTextToClipboard = async (text: string) => {
   document.body.append(textarea);
   textarea.select();
   const execCopy: unknown = Reflect.get(document, 'execCommand');
-  if (typeof execCopy === 'function') {
-    Reflect.apply(execCopy, document, ['copy']);
+  try {
+    if (typeof execCopy !== 'function' || !Reflect.apply(execCopy, document, ['copy'])) {
+      throw new Error('Copy failed');
+    }
+  } finally {
+    textarea.remove();
   }
-  textarea.remove();
 };
 
 // Native details/media state belongs to this DOM subtree. Unrelated reading,
@@ -103,9 +106,12 @@ export default function ArticleView({
   const [readingProgress, setReadingProgress] = useState(0);
   const [wideReading, setWideReading] = useState(false);
   const [readingSize, setReadingSize] = useState<'sm' | 'md' | 'lg'>('md');
-  const [copiedHeadingId, setCopiedHeadingId] = useState<string | null>(null);
+  const [headingCopyFeedback, setHeadingCopyFeedback] = useState<{
+    id: string;
+    status: 'copied' | 'failed';
+  } | null>(null);
   const [shareCardState, setShareCardState] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [shareLinkCopied, setShareLinkCopied] = useState(false);
+  const [shareLinkStatus, setShareLinkStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const collapsedEmbeds = useRef(new Set<string>());
   const previousPostId = useRef<string | undefined>(undefined);
@@ -184,19 +190,20 @@ export default function ArticleView({
   const handleCopyArticleLink = () => {
     const targetPostId = post.id;
     const canonicalUrl = new URL(`/posts/${encodeURIComponent(targetPostId)}/`, siteConfig.siteUrl).href;
+    const setTimedStatus = (status: 'copied' | 'failed', delayMs: number) => {
+      if (activePostIdRef.current !== targetPostId) return;
+      setShareLinkStatus(status);
+      if (shareLinkTimerRef.current !== undefined) {
+        window.clearTimeout(shareLinkTimerRef.current);
+      }
+      shareLinkTimerRef.current = window.setTimeout(() => {
+        setShareLinkStatus('idle');
+        shareLinkTimerRef.current = undefined;
+      }, delayMs);
+    };
     void copyTextToClipboard(canonicalUrl)
-      .then(() => {
-        if (activePostIdRef.current !== targetPostId) return;
-        setShareLinkCopied(true);
-        if (shareLinkTimerRef.current !== undefined) {
-          window.clearTimeout(shareLinkTimerRef.current);
-        }
-        shareLinkTimerRef.current = window.setTimeout(() => {
-          setShareLinkCopied(false);
-          shareLinkTimerRef.current = undefined;
-        }, 2000);
-      })
-      .catch(() => {});
+      .then(() => setTimedStatus('copied', 2000))
+      .catch(() => setTimedStatus('failed', 2400));
   };
 
   const stepReadingSize = (delta: -1 | 1) => {
@@ -214,18 +221,19 @@ export default function ArticleView({
 
   const copyHeadingLink = (headingId: string) => {
     const url = `${window.location.origin}${window.location.pathname}#${encodeURIComponent(headingId)}`;
+    const setTimedFeedback = (status: 'copied' | 'failed', delayMs: number) => {
+      setHeadingCopyFeedback({ id: headingId, status });
+      if (headingCopyTimerRef.current !== undefined) {
+        window.clearTimeout(headingCopyTimerRef.current);
+      }
+      headingCopyTimerRef.current = window.setTimeout(() => {
+        setHeadingCopyFeedback((current) => (current?.id === headingId ? null : current));
+        headingCopyTimerRef.current = undefined;
+      }, delayMs);
+    };
     void copyTextToClipboard(url)
-      .then(() => {
-        setCopiedHeadingId(headingId);
-        if (headingCopyTimerRef.current !== undefined) {
-          window.clearTimeout(headingCopyTimerRef.current);
-        }
-        headingCopyTimerRef.current = window.setTimeout(() => {
-          setCopiedHeadingId((current) => (current === headingId ? null : current));
-          headingCopyTimerRef.current = undefined;
-        }, 1600);
-      })
-      .catch(() => {});
+      .then(() => setTimedFeedback('copied', 1600))
+      .catch(() => setTimedFeedback('failed', 2000));
   };
 
   const toggleWideReading = () => {
@@ -244,9 +252,9 @@ export default function ArticleView({
     const changedPost = previousPostId.current !== post.id;
     previousPostId.current = post.id;
     if (changedPost) {
-      setCopiedHeadingId(null);
+      setHeadingCopyFeedback(null);
       setShareCardState('idle');
-      setShareLinkCopied(false);
+      setShareLinkStatus('idle');
       if (headingCopyTimerRef.current !== undefined) {
         window.clearTimeout(headingCopyTimerRef.current);
         headingCopyTimerRef.current = undefined;
@@ -534,9 +542,32 @@ export default function ArticleView({
       onOpenImage({ src, alt: img.alt || undefined });
     };
 
+    if (onOpenImage) {
+      const images = card.querySelectorAll<HTMLImageElement>('.article-body img, .article-cover img');
+      for (const img of images) {
+        if (img.closest('a, button')) continue;
+        img.tabIndex = 0;
+        img.setAttribute('role', 'button');
+        img.setAttribute('aria-label', img.alt ? `放大图片：${img.alt}` : '放大图片');
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!onOpenImage) return;
+      if (event.target instanceof HTMLImageElement && (event.key === 'Enter' || event.key === ' ')) {
+        if (event.target.closest('a, button')) return;
+        event.preventDefault();
+        event.target.click();
+      }
+    };
+
+    card.addEventListener('keydown', onKeyDown);
     card.addEventListener('click', onClick);
-    return () => card.removeEventListener('click', onClick);
-  }, [onOpenImage, post.id]);
+    return () => {
+      card.removeEventListener('keydown', onKeyDown);
+      card.removeEventListener('click', onClick);
+    };
+  }, [collapsed, onOpenImage, post.id, sections]);
 
   // Track reading progress & active TOC heading.
   useEffect(() => {
@@ -724,12 +755,22 @@ export default function ArticleView({
                       />
                       <button
                         type="button"
-                        className={`heading-level-marker ${copiedHeadingId === section.heading.id ? 'is-copied' : ''}`}
+                        className={`heading-level-marker ${
+                          headingCopyFeedback?.id === section.heading.id
+                            ? headingCopyFeedback.status === 'copied'
+                              ? 'is-copied'
+                              : 'is-failed'
+                            : ''
+                        }`}
                         aria-label={`复制「${section.heading.text}」链接`}
                         title="复制章节链接"
                         onClick={() => copyHeadingLink(section.heading!.id)}
                       >
-                        {copiedHeadingId === section.heading.id ? '已复制 ✓' : '#'.repeat(section.heading.level)}
+                        {headingCopyFeedback?.id === section.heading.id
+                          ? headingCopyFeedback.status === 'copied'
+                            ? '已复制 ✓'
+                            : '复制失败'
+                          : '#'.repeat(section.heading.level)}
                       </button>
                       <button
                         type="button"
@@ -780,13 +821,21 @@ export default function ArticleView({
               </button>
               <button
                 type="button"
-                className={`article-share-btn ${shareLinkCopied ? 'is-done' : ''}`}
+                className={`article-share-btn ${
+                  shareLinkStatus === 'copied' ? 'is-done' : shareLinkStatus === 'failed' ? 'is-failed' : ''
+                }`}
                 onClick={handleCopyArticleLink}
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="icon">
                   <path d="M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1.5 1.5M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1.5-1.5" />
                 </svg>
-                <span>{shareLinkCopied ? '已复制链接 ✓' : '复制文章链接'}</span>
+                <span>
+                  {shareLinkStatus === 'copied'
+                    ? '已复制链接 ✓'
+                    : shareLinkStatus === 'failed'
+                      ? '复制失败，请手动复制'
+                      : '复制文章链接'}
+                </span>
               </button>
             </div>
           </div>
