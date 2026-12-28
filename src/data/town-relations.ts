@@ -25,7 +25,7 @@ export const TOWN_TOUR_ROUTES: readonly TownTourRoute[] = [
     id: 'campus-life',
     label: '成长随笔线',
     description: '大学与技术成长路上的一路记录',
-    postIds: ['diary1', 'diary2', 'diary4', 'diary6', 'term1', 'diary8', 'diary9'],
+    postIds: ['diary1', 'diary2', 'diary4', 'diary6', 'term1', 'diary8', 'diary9', 'summary-2026'],
   },
 ];
 
@@ -55,6 +55,7 @@ const SEMANTIC_BRIDGES: readonly (readonly string[])[] = [
   // Essays & campus milestones
   ['diary1', 'diary2', 'diary3', 'diary4', 'diary5', 'term1'],
   ['diary6', 'diary7', 'diary8', 'diary9', 'term1'],
+  ['summary-2026', 'diary9', 'go-AIM', 'go-Agent', 'claran-cloud-disk'],
   ['text-basic-m', 'diary4', 'diary7', 'term1'],
 ];
 
