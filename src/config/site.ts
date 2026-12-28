@@ -141,4 +141,12 @@ export const friendLinks: FriendLink[] = [
     description: 'Stay Hungry. Stay Foolish. 求知若渴，大智若愚。',
     tags: ['全栈', 'Geek'],
   },
+  {
+    id: 'j1407b',
+    nickname: 'J1407B',
+    avatar: 'https://avatars.githubusercontent.com/u/64178471?v=4',
+    url: 'https://j1407b-k.com/',
+    description: "Don't Forget Your Love.",
+    tags: ['Go', 'Rust', 'AI'],
+  },
 ];

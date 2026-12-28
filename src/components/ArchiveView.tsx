@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import type { TownPostSummary } from '../scene/brick-town/types';
-import { PostMediaPreviewList } from './MediaWidgets';
 
 type SortKey = 'newest' | 'longest';
 
@@ -256,12 +255,6 @@ export default function ArchiveView({
                           #{tag}
                         </button>
                       ))}
-                    </div>
-                  )}
-
-                  {post.media && post.media.length > 0 && (
-                    <div className="archive-card-media">
-                      <PostMediaPreviewList media={post.media} compact />
                     </div>
                   )}
                 </div>
