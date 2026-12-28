@@ -4,7 +4,7 @@ import { createTownLayout } from '../data/town-layout';
 import { friendLinks, siteConfig } from '../config/site';
 import { sortedDiaryEntries } from '../data/town-diary';
 import { townCompanions } from '../data/town-companions';
-import { createMarkdownResources } from './markdown-embeds';
+import { createMarkdownResources, resolveBilibiliMeta } from './markdown-embeds';
 import { renderArticleMarkdown } from './markdown';
 import type { PostMediaItem, SearchEntry, TownPost, TownPostContent, TownPostSummary } from '../scene/brick-town/types';
 
@@ -56,9 +56,30 @@ const buildSiteData = async () => {
     key: entry.id, title: entry.data.title, markdown: entry.body ?? '',
     href: `/posts/${encodeURIComponent(entry.data.townId)}/`, assetDirectory: `/assets/posts/${entry.id}`,
   })));
+  const enrichMedia = async (media: PostMediaItem[] | undefined): Promise<PostMediaItem[] | undefined> => {
+    if (!media?.length) return media;
+    return Promise.all(
+      media.map(async (item) => {
+        if (item.type !== 'bilibili' || (item.poster && item.title)) return item;
+        const bvid = item.src.match(/\b(BV[0-9A-Za-z]{10,})\b/)?.[1];
+        if (!bvid) return item;
+        const meta = await resolveBilibiliMeta(bvid);
+        if (!meta) return item;
+        return {
+          ...item,
+          poster: item.poster ?? meta.poster,
+          title: item.title ?? meta.title,
+        };
+      }),
+    );
+  };
+
   const fullPosts = (await Promise.all(entries
     .map(async (entry) => {
-      const rendered = await renderArticleMarkdown(entry.body ?? '', { resources, documentKey: entry.id });
+      const [rendered, enrichedMedia] = await Promise.all([
+        renderArticleMarkdown(entry.body ?? '', { resources, documentKey: entry.id }),
+        enrichMedia(entry.data.media),
+      ]);
       return {
         id: entry.data.townId,
         townId: entry.data.townId,
@@ -74,8 +95,8 @@ const buildSiteData = async () => {
         wordCount: rendered.wordCount,
         cover: entry.data.cover,
         coverAlt: entry.data.coverAlt ?? entry.data.title,
-        media: entry.data.media,
-        mediaTypes: detectMediaTypes(entry.data.media, rendered.sections),
+        media: enrichedMedia,
+        mediaTypes: detectMediaTypes(enrichedMedia, rendered.sections),
         sections: rendered.sections,
         searchText: rendered.searchText,
       };

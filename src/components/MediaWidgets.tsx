@@ -59,6 +59,7 @@ export function VideoPreviewCard({
 
   const resolvedBvid = provider === 'bilibili' ? (extractBvid(bvid) ?? extractBvid(src)) : extractBvid(bvid);
   const isBilibili = Boolean(resolvedBvid);
+  const bilibiliOriginHref = resolvedBvid ? `https://www.bilibili.com/video/${encodeURIComponent(resolvedBvid)}` : undefined;
   const invalidBilibili = provider === 'bilibili' && !resolvedBvid;
   const label = title || (isBilibili ? `哔哩哔哩视频 ${resolvedBvid}` : '视频片段');
 
@@ -91,6 +92,7 @@ export function VideoPreviewCard({
             <iframe
               src={`https://player.bilibili.com/player.html?bvid=${encodeURIComponent(resolvedBvid)}&high_quality=1&danmaku=0`}
               title={label}
+              allow="autoplay; fullscreen; picture-in-picture"
               allowFullScreen
               loading="lazy"
               referrerPolicy="no-referrer"
@@ -110,10 +112,21 @@ export function VideoPreviewCard({
             onPlay={() => notifyMediaPlay(playerId)}
           />
         )}
-        {title && (
+        {(title || bilibiliOriginHref) && (
           <div className="media-video-bar">
             <span className="media-provider-pill">{isBilibili ? 'BILIBILI' : 'VIDEO'}</span>
-            <strong>{title}</strong>
+            <strong>{label}</strong>
+            {bilibiliOriginHref && (
+              <a
+                className="media-video-origin"
+                href={bilibiliOriginHref}
+                target="_blank"
+                rel="noreferrer noopener"
+                onClick={(event) => event.stopPropagation()}
+              >
+                去 B站原站观看 ↗
+              </a>
+            )}
           </div>
         )}
       </div>
@@ -121,25 +134,50 @@ export function VideoPreviewCard({
   }
 
   return (
-    <button
-      type="button"
-      className={`media-video-card ${compact ? 'is-compact' : ''} ${poster ? 'has-poster' : ''}`}
-      onClick={activate}
-      aria-label={`播放视频：${label}`}
-    >
-      {poster && <img className="media-video-poster" src={poster} alt="" loading="lazy" decoding="async" />}
-      <span className="media-video-scrim" aria-hidden="true" />
-      <span className="media-video-play" aria-hidden="true">
-        <svg viewBox="0 0 24 24" className="icon">
-          <path d="M8 6.5v11l9.5-5.5L8 6.5Z" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
-      <span className="media-video-meta">
-        <span className="media-provider-pill">{isBilibili ? 'BILIBILI' : 'VIDEO'}</span>
-        <strong className="media-video-title">{label}</strong>
-        {duration && <span className="media-duration-pill">{duration}</span>}
-      </span>
-    </button>
+    <div className={`media-video-shell ${compact ? 'is-compact' : ''}`}>
+      <button
+        type="button"
+        className={`media-video-card ${compact ? 'is-compact' : ''} ${poster ? 'has-poster' : ''}`}
+        onClick={activate}
+        aria-label={`播放视频：${label}`}
+      >
+        {poster && (
+          <img
+            className="media-video-poster"
+            src={poster}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+          />
+        )}
+        <span className="media-video-scrim" aria-hidden="true" />
+        <span className="media-video-play" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="icon">
+            <path d="M8 6.5v11l9.5-5.5L8 6.5Z" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <span className="media-video-meta">
+          <span className="media-provider-pill">{isBilibili ? 'BILIBILI' : 'VIDEO'}</span>
+          <strong className="media-video-title">{label}</strong>
+          {duration && <span className="media-duration-pill">{duration}</span>}
+        </span>
+      </button>
+      {bilibiliOriginHref && (
+        <div className="media-video-bar">
+          <span className="media-video-bar-note">外链画质受限？可直达原站观看</span>
+          <a
+            className="media-video-origin"
+            href={bilibiliOriginHref}
+            target="_blank"
+            rel="noreferrer noopener"
+            onClick={(event) => event.stopPropagation()}
+          >
+            去 B站原站观看 ↗
+          </a>
+        </div>
+      )}
+    </div>
   );
 }
 

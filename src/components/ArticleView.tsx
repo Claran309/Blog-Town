@@ -509,12 +509,31 @@ export default function ArticleView({
             const iframe = document.createElement('iframe');
             iframe.src = `https://player.bilibili.com/player.html?bvid=${encodeURIComponent(bvid)}&high_quality=1&danmaku=0`;
             iframe.title = title;
+            iframe.allow = 'autoplay; fullscreen; picture-in-picture';
             iframe.allowFullscreen = true;
             iframe.loading = 'lazy';
             iframe.referrerPolicy = 'no-referrer';
             frame.append(iframe);
             embed.dataset.videoLoaded = 'true';
-            embed.replaceChildren(frame);
+            trigger.replaceWith(frame);
+            if (!embed.querySelector('.article-video-bar')) {
+              const bar = document.createElement('div');
+              bar.className = 'article-video-bar';
+              const badge = document.createElement('span');
+              badge.className = 'article-video-badge';
+              badge.textContent = 'BILIBILI';
+              const heading = document.createElement('strong');
+              heading.className = 'article-video-title';
+              heading.textContent = title;
+              const originLink = document.createElement('a');
+              originLink.className = 'article-video-origin';
+              originLink.href = `https://www.bilibili.com/video/${encodeURIComponent(bvid)}`;
+              originLink.target = '_blank';
+              originLink.rel = 'noreferrer noopener';
+              originLink.textContent = '去 B站原站观看 ↗';
+              bar.append(badge, heading, originLink);
+              embed.append(bar);
+            }
             notifyMediaPlay(`article-bili-${bvid}`);
           }
         }

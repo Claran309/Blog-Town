@@ -307,49 +307,131 @@
   background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
 }
 .article-section-content .article-video-trigger {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 210px;
-  padding: 28px 20px;
+  aspect-ratio: 16 / 9;
+  padding: 24px 20px;
   border: 0;
   background: transparent;
   color: #f8fafc;
   text-align: center;
   cursor: pointer;
+  overflow: hidden;
+}
+.article-section-content .article-video-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  object-fit: cover;
+  transition: transform 0.28s ease;
+}
+.article-section-content .article-video-trigger:hover .article-video-poster {
+  transform: scale(1.02);
+}
+.article-section-content .article-video-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.24) 0%, rgba(15, 23, 42, 0.72) 100%);
   transition: background-color 0.18s ease;
 }
-.article-section-content .article-video-trigger:hover {
-  background: rgba(37, 99, 235, 0.22);
+.article-section-content .article-video-trigger:hover .article-video-scrim {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.18) 0%, rgba(15, 23, 42, 0.62) 100%);
+}
+.article-section-content .article-video-play {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.92);
+  color: #ffffff;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.45);
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+.article-section-content .article-video-play .icon {
+  width: 24px;
+  height: 24px;
+}
+.article-section-content .article-video-trigger:hover .article-video-play {
+  transform: scale(1.08);
+  background: #1d4ed8;
+}
+.article-section-content .article-video-cta {
+  position: relative;
+  z-index: 1;
+  padding: 5px 14px;
+  border: 1px solid rgba(191, 219, 254, 0.45);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.56);
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+.article-section-content .article-video-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 13px;
 }
 .article-section-content .article-video-badge {
-  padding: 3px 10px;
-  border-radius: 999px;
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 6px;
   background: rgba(37, 99, 235, 0.9);
   color: #ffffff;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
 }
 .article-section-content .article-video-title {
-  max-width: 44ch;
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--display);
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.45;
-}
-.article-section-content .article-video-cta {
-  padding: 6px 14px;
-  border: 1px solid rgba(191, 219, 254, 0.45);
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.45);
-  color: #dbeafe;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
+}
+.article-section-content .article-video-origin {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+.article-section-content .article-video-origin:hover {
+  border-color: var(--blue);
+  background: var(--accent-soft);
+  text-decoration: none;
 }
 .article-section-content .article-video-frame {
   position: relative;
