@@ -107,6 +107,15 @@ const jsonLdText = JSON.stringify(buildPageJsonLd(selectedPost)).replace(/</g, '
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={cover} />
     <link rel="canonical" href={canonical} />
+    {selectedPost && (
+      <link
+        rel="alternate"
+        type="text/markdown"
+        title={`${selectedPost.title} (Markdown)`}
+        href={new URL(`/posts/${encodeURIComponent(selectedPost.id)}.md`, siteConfig.siteUrl)}
+      />
+    )}
+    <link rel="alternate" type="text/plain" title={`${siteConfig.title} · llms.txt`} href={new URL('/llms.txt', siteConfig.siteUrl)} />
     <link rel="alternate" type="application/rss+xml" title={`${siteConfig.title} · RSS`} href={new URL('/rss.xml', siteConfig.siteUrl)} />
     <link rel="sitemap" type="application/xml" href={new URL('/sitemap.xml', siteConfig.siteUrl)} />
     <link rel="icon" href="/favicon-32.png?v=20261126" type="image/png" sizes="32x32" />
